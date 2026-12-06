@@ -21,6 +21,9 @@ type resourcesMsg struct {
 	err       error
 	fetchedAt time.Time
 	gen       int // Model.scanGen when the fetch started
+
+	diff    *model.Diff // changes since the previous scan of the same scope, if any
+	saveErr error       // the snapshot could not be persisted
 }
 
 // settingsSavedMsg reports the outcome of persisting the settings page's

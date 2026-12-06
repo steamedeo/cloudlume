@@ -41,6 +41,21 @@ type RegionScoped interface {
 	SetRegions(codes []string)
 }
 
+// Scoped is optionally implemented by providers that can describe what a
+// fetch for one account covers (for AWS, its regions). Snapshots record
+// it so scans are only diffed against earlier scans of the same scope.
+type Scoped interface {
+	Scope(account model.Account) string
+}
+
+// ScopeOf returns p's scope for account, or "" if p does not describe one.
+func ScopeOf(p Provider, account model.Account) string {
+	if s, ok := p.(Scoped); ok {
+		return s.Scope(account)
+	}
+	return ""
+}
+
 var registry = map[string]Provider{}
 
 // Register adds a provider implementation to the global registry. Providers

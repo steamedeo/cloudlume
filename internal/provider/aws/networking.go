@@ -13,72 +13,70 @@ import (
 
 // fetchNetworking lists CloudFront distributions, which — like S3 — is a
 // global (partition-wide) API rather than per-region.
-func fetchNetworking(ctx context.Context, cfg awssdk.Config, account model.Account) []model.Resource {
-	client := cloudfront.NewFromConfig(cfg)
+func fetchNetworking(ctx context.Context, s scope) ([]model.Resource, error) {
+	client := cloudfront.NewFromConfig(s.cfg)
 
 	var resources []model.Resource
 	paginator := cloudfront.NewListDistributionsPaginator(client, &cloudfront.ListDistributionsInput{})
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(ctx)
 		if err != nil {
-			return resources
+			return resources, err
 		}
 		if page.DistributionList == nil {
 			continue
 		}
 		for _, d := range page.DistributionList.Items {
-			resources = append(resources, distributionToResource(d, account))
+			resources = append(resources, distributionToResource(s, d))
 		}
 	}
-	return resources
+	return resources, nil
 }
 
-func distributionToResource(d types.DistributionSummary, account model.Account) model.Resource {
+func distributionToResource(s scope, d types.DistributionSummary) model.Resource {
 	id := awssdk.ToString(d.Id)
 
 	name := awssdk.ToString(d.DomainName)
+	var aliases []string
 	if d.Aliases != nil && len(d.Aliases.Items) > 0 {
-		name = strings.Join(d.Aliases.Items, ", ")
-	}
-	if name == "" {
-		name = id
+		aliases = d.Aliases.Items
+		name = strings.Join(aliases, ", ")
 	}
 
-	status := awssdk.ToString(d.Status)
-	health := model.HealthUnknown
+	r := s.resource(model.CategoryNetwork, "cloudfront-distribution", id, name)
+	r.ARN = awssdk.ToString(d.ARN)
+	r.Status = awssdk.ToString(d.Status)
+	r.Health = model.HealthUnknown
+	enabled := awssdk.ToBool(d.Enabled)
 	switch {
-	case d.Enabled != nil && !*d.Enabled:
-		health = model.HealthWarn
-	case status == "Deployed":
-		health = model.HealthOK
-	case status == "InProgress":
-		health = model.HealthWarn
+	case !enabled:
+		r.Health = model.HealthWarn
+	case r.Status == "Deployed":
+		r.Health = model.HealthOK
+	case r.Status == "InProgress":
+		r.Health = model.HealthWarn
 	}
 
-	enabled := "no"
-	if d.Enabled != nil && *d.Enabled {
-		enabled = "yes"
+	if enabled {
+		r.Exposure = "CDN distribution"
 	}
+	// DNS records point at the distribution by its domain or a CNAME.
+	r.Aliases = append([]string{awssdk.ToString(d.DomainName)}, aliases...)
 
-	details := []model.Detail{
+	r.Details = []model.Detail{
 		{Label: "Domain", Value: awssdk.ToString(d.DomainName)},
-		{Label: "Enabled", Value: enabled},
+		{Label: "Enabled", Value: yesNo(enabled)},
 		{Label: "Price Class", Value: string(d.PriceClass)},
 		{Label: "HTTP Version", Value: string(d.HttpVersion)},
+		{Label: "WAF", Value: lastSegment(awssdk.ToString(d.WebACLId))},
 		{Label: "Comment", Value: awssdk.ToString(d.Comment)},
 		{Label: "Last Modified", Value: formatTime(d.LastModifiedTime)},
 	}
 
-	return model.Resource{
-		Provider: "aws",
-		Account:  account.Name,
-		Region:   "global",
-		Category: model.CategoryNetwork,
-		Type:     "cloudfront-distribution",
-		ID:       id,
-		Name:     name,
-		Status:   status,
-		Health:   health,
-		Details:  details,
+	if d.Origins != nil {
+		for _, o := range d.Origins.Items {
+			relTo(&r.Relations, model.RelRoutesTo, awssdk.ToString(o.DomainName), "origin "+awssdk.ToString(o.Id))
+		}
 	}
+	return r
 }

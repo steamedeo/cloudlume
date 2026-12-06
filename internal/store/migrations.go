@@ -16,6 +16,52 @@ var migrations = []string{
 		value      TEXT NOT NULL,
 		updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 	)`,
+
+	// 2: resource snapshots — one scan row per account fetch, the
+	// resources it found, and the relations between them as edges.
+	`CREATE TABLE scans (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		provider    TEXT NOT NULL,
+		account     TEXT NOT NULL,
+		scope       TEXT NOT NULL,
+		scanned_at  TEXT NOT NULL,
+		resources   INTEGER NOT NULL
+	);
+	CREATE INDEX scans_by_account ON scans (provider, account, id);
+
+	CREATE TABLE resources (
+		scan_id    INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+		key        TEXT NOT NULL,
+		account_id TEXT NOT NULL,
+		region     TEXT NOT NULL,
+		category   TEXT NOT NULL,
+		type       TEXT NOT NULL,
+		id         TEXT NOT NULL,
+		arn        TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		status     TEXT NOT NULL,
+		health     TEXT NOT NULL,
+		details    TEXT NOT NULL, -- JSON [{label, value}]
+		tags       TEXT NOT NULL, -- JSON {key: value}
+		aliases    TEXT NOT NULL, -- JSON [string]
+		PRIMARY KEY (scan_id, key)
+	);
+	CREATE INDEX resources_by_arn ON resources (arn);
+
+	CREATE TABLE edges (
+		scan_id   INTEGER NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+		holder    TEXT NOT NULL, -- key of the resource the relation was found on
+		kind      TEXT NOT NULL,
+		target    TEXT NOT NULL, -- as configured: ARN, id, URL or DNS name
+		via       TEXT NOT NULL,
+		incoming  INTEGER NOT NULL, -- 1: target → holder
+		ord       INTEGER NOT NULL  -- position in the holder's relation list
+	);
+	CREATE INDEX edges_by_scan ON edges (scan_id, holder);
+	CREATE INDEX edges_by_target ON edges (target);`,
+
+	// 3: why a resource is reachable from the internet, "" if it is not.
+	`ALTER TABLE resources ADD COLUMN exposure TEXT NOT NULL DEFAULT ''`,
 }
 
 func (db *DB) migrate(ctx context.Context) error {

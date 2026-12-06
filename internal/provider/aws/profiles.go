@@ -9,7 +9,8 @@ import (
 )
 
 // discoverProfiles reads ~/.aws/config and ~/.aws/credentials and returns
-// every profile name found across both files, deduplicated. This is local
+// every profile name found across both files, deduplicated. In the config
+// file only [default] and [profile x] sections are profiles. This is local
 // credential discovery only — no network calls, no secrets are read out.
 func discoverProfiles() []string {
 	seen := map[string]bool{}
@@ -25,11 +26,16 @@ func discoverProfiles() []string {
 				continue
 			}
 			if stripProfilePrefix {
-				// ~/.aws/config names sections "profile foo" (except
-				// "default", which has no prefix).
+				// ~/.aws/config names profiles "profile foo", except
+				// "default". Every other section ("sso-session foo",
+				// "services foo") is shared settings, not a profile.
 				const prefix = "profile "
-				if len(name) > len(prefix) && name[:len(prefix)] == prefix {
+				switch {
+				case name == "default":
+				case len(name) > len(prefix) && name[:len(prefix)] == prefix:
 					name = name[len(prefix):]
+				default:
+					continue
 				}
 			}
 			seen[name] = true

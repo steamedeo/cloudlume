@@ -47,6 +47,14 @@ func run() error {
 		return err
 	}
 
+	snapshots := db.Snapshots()
+	// The last saved scan of every account is shown until live scans land.
+	// A failure here only costs the instant start, so it is not fatal.
+	cached, err := snapshots.Latest(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cloudlume: could not load saved resources: %v\n", err)
+	}
+
 	provider.Register(aws.New(cfg))
 	providers := provider.All()
 
@@ -57,6 +65,8 @@ func run() error {
 		Providers:    providers,
 		Settings:     saved,
 		SettingsRepo: settingsRepo,
+		Snapshots:    snapshots,
+		Cached:       cached,
 	})
 
 	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {

@@ -9,17 +9,54 @@ import (
 	"github.com/steamedeo/cloudlume/internal/model"
 )
 
-func (m Model) renderTabs() string {
-	var parts []string
+// renderTabs renders the category tabs within width. When they do not all
+// fit, it shows a window of tabs around the active one, with ‹ › marking
+// tabs hidden on either side.
+func (m Model) renderTabs(width int) string {
+	n := len(model.AllCategories)
+	rendered := make([]string, n)
+	widths := make([]int, n)
 	for i, cat := range model.AllCategories {
-		label := " " + string(cat) + " "
 		if i == m.tabIndex {
-			parts = append(parts, pill(strings.TrimSpace(label), colSky, true))
+			rendered[i] = pill(string(cat), colSky, true)
 		} else {
-			parts = append(parts, dimStyle.Render(label))
+			rendered[i] = dimStyle.Render(" " + string(cat) + " ")
+		}
+		widths[i] = lipgloss.Width(rendered[i])
+	}
+
+	// Grow a window around the active tab, alternating right then left,
+	// while it fits (reserving room for the ‹ › markers).
+	lo, hi := m.tabIndex, m.tabIndex
+	used := widths[m.tabIndex]
+	for {
+		grew := false
+		if hi+1 < n && used+1+widths[hi+1]+4 <= width {
+			hi++
+			used += 1 + widths[hi]
+			grew = true
+		}
+		if lo > 0 && used+1+widths[lo-1]+4 <= width {
+			lo--
+			used += 1 + widths[lo]
+			grew = true
+		}
+		if !grew {
+			break
 		}
 	}
-	return strings.Join(parts, " ")
+	if lo == 0 && hi == n-1 {
+		return strings.Join(rendered, " ")
+	}
+	var b strings.Builder
+	if lo > 0 {
+		b.WriteString(dimStyle.Render("‹ "))
+	}
+	b.WriteString(strings.Join(rendered[lo:hi+1], " "))
+	if hi < n-1 {
+		b.WriteString(dimStyle.Render(" ›"))
+	}
+	return b.String()
 }
 
 // renderTabsRow adds a right-aligned indicator next to the category tabs:
@@ -32,7 +69,7 @@ func (m Model) renderTabsRow(resources []model.Resource, width int) string {
 		return m.renderFilterBar(width)
 	}
 
-	tabs := m.renderTabs()
+	tabs := m.renderTabs(width)
 	if m.detailOpen {
 		return tabs
 	}
@@ -49,11 +86,26 @@ func (m Model) renderTabsRow(resources []model.Resource, width int) string {
 		return tabs
 	}
 
+	// Narrow the tabs if needed to make room for the position indicator.
+	if gap := width - lipgloss.Width(tabs) - lipgloss.Width(right); gap < 1 {
+		tabs = m.renderTabs(width - lipgloss.Width(right) - 1)
+	}
 	gap := width - lipgloss.Width(tabs) - lipgloss.Width(right)
 	if gap < 1 {
 		return tabs
 	}
 	return tabs + strings.Repeat(" ", gap) + right
+}
+
+// renderIssuesLine is a one-line warning about services the selected
+// account(s) could not read, or "" when there are none.
+func (m Model) renderIssuesLine(width int) string {
+	n := m.issueCount(m.selectedAccountName())
+	if n == 0 {
+		return ""
+	}
+	text := fmt.Sprintf("⚠ %d %s could not be read — press e for details", n, plural(n, "service", "services"))
+	return lipgloss.NewStyle().Foreground(colAmber).Render(truncate(text, width))
 }
 
 // renderFilterBar renders a full-width, solid-color bar for the fuzzy
@@ -71,6 +123,9 @@ func (m Model) renderFilterBar(width int) string {
 }
 
 func (m Model) renderMain(width, height int) string {
+	if m.overlay != overlayNone {
+		return m.renderOverlayMain(width, height)
+	}
 	if m.onSettings() {
 		return m.renderSettingsMain(width, height)
 	}
@@ -81,6 +136,10 @@ func (m Model) renderMain(width, height int) string {
 	innerWidth := width - cardPaddingX // usable width inside the card's padding
 
 	contentHeight := height - 3 // tabs + divider + one spare line
+	issues := m.renderIssuesLine(innerWidth)
+	if issues != "" {
+		contentHeight--
+	}
 	if contentHeight < 3 {
 		contentHeight = 3
 	}
@@ -94,9 +153,11 @@ func (m Model) renderMain(width, height int) string {
 
 	tabsRow := m.renderTabsRow(resources, innerWidth)
 
-	body := tabsRow + "\n" +
-		dimStyle.Render(strings.Repeat("─", innerWidth)) + "\n" +
-		content
+	body := tabsRow + "\n"
+	if issues != "" {
+		body += issues + "\n"
+	}
+	body += dimStyle.Render(strings.Repeat("─", innerWidth)) + "\n" + content
 
 	// Never emit more lines than the card has room for — an overflowing
 	// main panel would spill past its box and break the side-by-side join
@@ -185,7 +246,7 @@ func (m Model) renderTable(resources []model.Resource, width, height int, showAc
 
 	for i := offset; i < end; i++ {
 		r := resources[i]
-		cells := rowCells(r, showAccount)
+		cells := rowCells(r, showAccount, m.marks[r.Key()])
 		selected := i == m.cursor
 		rowStyle := textStyle
 		if selected {
@@ -207,7 +268,7 @@ func tableColumns(width int, showAccount bool) []col {
 	cols = append(cols,
 		col{"REGION", 14},
 		col{"NAME", 0}, // flexible, filled below
-		col{"TYPE", 14},
+		col{"TYPE", typeColumnWidth(width)},
 		col{"STATUS", 12},
 	)
 
@@ -227,6 +288,15 @@ func tableColumns(width int, showAccount bool) []col {
 	return cols
 }
 
+// typeColumnWidth fits most type names ("cloudfront-distribution") on
+// wide terminals but gives the name column priority on narrow ones.
+func typeColumnWidth(width int) int {
+	if width >= 100 {
+		return 23
+	}
+	return 14
+}
+
 func headerCells(cols []col, showAccount bool) []string {
 	cells := make([]string, len(cols))
 	for i, c := range cols {
@@ -235,12 +305,18 @@ func headerCells(cols []col, showAccount bool) []string {
 	return cells
 }
 
-func rowCells(r model.Resource, showAccount bool) []string {
+// rowCells builds one table row. mark is "+" for a resource that is new
+// since the previous scan, "~" for one that changed, or "".
+func rowCells(r model.Resource, showAccount bool, mark string) []string {
 	var cells []string
 	if showAccount {
 		cells = append(cells, r.Account)
 	}
-	cells = append(cells, r.Region, r.Name, r.Type, r.Status)
+	name := r.Name
+	if mark != "" {
+		name = mark + " " + name
+	}
+	cells = append(cells, r.Region, name, r.Type, r.Status)
 	return cells
 }
 
@@ -269,43 +345,4 @@ func truncate(s string, width int) string {
 		return string(r[:width])
 	}
 	return string(r[:width-1]) + "…"
-}
-
-// renderDetailView renders the full-height detail card for the selected
-// resource, shown in place of the table when detailOpen is toggled on —
-// giving a long field list room to breathe instead of the few lines a
-// permanently-visible strip could spare.
-func (m Model) renderDetailView(resources []model.Resource, width, height int) string {
-	if m.cursor < 0 || m.cursor >= len(resources) {
-		return dimStyle.Render(truncate("  no resource selected", width))
-	}
-	r := resources[m.cursor]
-
-	nameWidth := width - 14 // leave room for the status pill
-	if nameWidth < 4 {
-		nameWidth = 4
-	}
-	title := boldStyle.Render(truncate(r.Name, nameWidth)) + "  " + healthPill(r.Status, r.Health)
-
-	const labelWidth = 18
-	valueWidth := width - labelWidth
-	if valueWidth < 4 {
-		valueWidth = 4
-	}
-
-	lines := []string{title, ""}
-	for _, d := range r.Details {
-		if d.Value == "" {
-			continue
-		}
-		label := dimStyle.Width(labelWidth).Render(truncate(d.Label, labelWidth))
-		value := textStyle.Render(truncate(d.Value, valueWidth))
-		lines = append(lines, label+value)
-	}
-	lines = append(lines, "", dimStyle.Render("esc/enter to go back"))
-
-	if len(lines) > height {
-		lines = lines[:height]
-	}
-	return strings.Join(lines, "\n")
 }

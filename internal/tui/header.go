@@ -35,6 +35,9 @@ func (m Model) renderHeader() string {
 	if down > 0 {
 		pills = append(pills, pill(fmt.Sprintf("%d ERROR", down), colRed, true))
 	}
+	if n := m.changeCount(); n > 0 {
+		pills = append(pills, pill(fmt.Sprintf("Δ %d", n), colViolet, true))
+	}
 	if m.refreshing() {
 		pills = append(pills, pill(m.spinnerFrame()+" REFRESHING", colSky, true))
 	}
@@ -46,8 +49,12 @@ func (m Model) renderHeader() string {
 	// or fetch events, so a clock would sit frozen.
 	var synced string
 	if t := m.lastSynced(); !t.IsZero() {
-		synced = lipgloss.NewStyle().Foreground(colText).Background(colBgPage).
-			Render("synced " + t.Format("15:04:05"))
+		label := "synced " + t.Format("15:04:05")
+		if len(m.cached) > 0 {
+			// Still showing the snapshot saved by an earlier run.
+			label = "cached " + t.Local().Format("Jan 2 15:04")
+		}
+		synced = lipgloss.NewStyle().Foreground(colText).Background(colBgPage).Render(label)
 	}
 
 	left := wordmark + tagline
@@ -79,16 +86,22 @@ func (m Model) renderHeader() string {
 }
 
 func (m Model) renderFooter() string {
-	legend := "↑/↓ select   ←/→ panel   enter details   / filter   tab/1-5 category   r refresh   q quit"
+	legend := "↑/↓ select   ←/→ panel   enter details   / filter   f search   p entry points   c changes   tab/1-9 category   r refresh   q quit"
 	switch {
+	case m.overlay == overlaySearch:
+		legend = "type to search   ↑/↓ select   enter open   esc close"
+	case m.overlay != overlayNone:
+		legend = "↑/↓ select   enter open   esc close"
 	case m.filtering:
-		legend = "type to search   enter confirm   esc cancel"
+		legend = "type to filter   enter confirm   esc cancel"
+	case m.detailOpen && m.focus == focusTable && !m.onSettings():
+		legend = "↑/↓ relation   enter follow   esc back   pgup/pgdn scroll   f search   q quit"
 	case m.onSettings() && m.focus == focusTable:
 		legend = "↑/↓ move   space toggle   enter save & rescan   esc discard   ← accounts   q quit"
 	case m.onSettings():
 		legend = "↑/↓ select   enter/→ open settings   r refresh   q quit"
 	}
-	left := footerDimStyle.Render(legend)
+	left := footerDimStyle.Render(truncate(legend, m.width))
 	right := footerDimStyle.Render(fmt.Sprintf("cloudlume %s", appVersion))
 
 	leftW := lipgloss.Width(left)

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -13,7 +14,7 @@ import (
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
-const appVersion = "v0.2.0"
+const appVersion = "v0.3.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -28,6 +29,24 @@ const (
 	focusSidebar focus = iota
 	focusTable
 )
+
+// overlayKind is a view drawn over the main panel that takes the keyboard
+// until closed.
+type overlayKind int
+
+const (
+	overlayNone        overlayKind = iota
+	overlaySearch                  // global search across every account and category
+	overlayChanges                 // what changed since each account's previous scan
+	overlayIssues                  // services that could not be read
+	overlayEntryPoints             // what can be reached from the internet
+)
+
+// SnapshotStore persists each account scan and reports what changed
+// since the previous one. store.SnapshotRepo implements it.
+type SnapshotStore interface {
+	Save(ctx context.Context, snap model.Snapshot) (*model.Diff, error)
+}
 
 // Model is cloudlume's root Bubble Tea model.
 type Model struct {
@@ -51,6 +70,19 @@ type Model struct {
 	accounts  []model.Account
 	statuses  map[string]*model.AccountStatus // key: account.Name
 	byAccount map[string][]model.Resource     // key: account.Name
+	issues    map[string][]string             // key: account.Name; services that failed in the last fetch
+	notes     map[string][]string             // key: account.Name; parts of the scope skipped on purpose
+
+	snapshots SnapshotStore             // nil: scans are not persisted
+	cached    map[string]bool           // accounts whose data is still the startup snapshot
+	pending   map[string]model.Snapshot // startup snapshots awaiting account discovery
+	diffs     map[string]*model.Diff    // key: account.Name; changes in its latest scan
+	marks     map[string]string         // resource key → "+" (new) or "~" (changed)
+
+	// all is every account's resources in one slice and graph indexes it;
+	// both are rebuilt whenever any account's resources change.
+	all   []model.Resource
+	graph *model.Graph
 
 	accountsDiscovered bool // accountsMsg has arrived (possibly with zero accounts)
 	loadDone           bool // every account's first fetch has settled (ok or error)
@@ -59,7 +91,15 @@ type Model struct {
 	tabIndex     int
 	cursor       int
 	focus        focus
-	detailOpen   bool // whether the selected resource's detail view is showing
+	detailOpen   bool     // whether the selected resource's detail view is showing
+	detailScroll int      // first visible line of the detail view
+	linkCursor   int      // selected relation in the detail view
+	history      []string // resource keys to return to after following relations
+
+	overlay       overlayKind
+	overlayQuery  string
+	overlayCursor int
+	overlayItems  []listItem // rows of the changes/issues overlays
 
 	filtering   bool   // currently typing into the fuzzy-filter input
 	filterQuery string // active fuzzy-filter query for the current tab
@@ -89,21 +129,37 @@ type Options struct {
 	// SettingsRepo persists edits made on the settings page. If nil, the
 	// page still renders but saving reports an error.
 	SettingsRepo settings.Repository
+	// Snapshots persists every scan and diffs it against the previous
+	// one. If nil, nothing is saved and no changes are reported.
+	Snapshots SnapshotStore
+	// Cached are the last saved snapshots, shown until live scans land.
+	Cached []model.Snapshot
 }
 
 // New builds the initial model. Providers should already be configured
 // with opts.Settings (see provider.ApplyRegions), since the first scan
 // starts as soon as the program runs.
 func New(opts Options) Model {
-	return Model{
+	m := Model{
 		providers:    opts.Providers,
 		settings:     opts.Settings,
 		settingsRepo: opts.SettingsRepo,
 		settingsPage: newSettingsPage(provider.AvailableRegions(opts.Providers), opts.Settings),
 		statuses:     map[string]*model.AccountStatus{},
 		byAccount:    map[string][]model.Resource{},
+		issues:       map[string][]string{},
+		notes:        map[string][]string{},
 		inFlight:     map[string]int{},
+		snapshots:    opts.Snapshots,
+		cached:       map[string]bool{},
+		pending:      map[string]model.Snapshot{},
+		diffs:        map[string]*model.Diff{},
+		marks:        map[string]string{},
 	}
+	for _, snap := range opts.Cached {
+		m.pending[snap.Account] = snap
+	}
+	return m
 }
 
 // Init discovers accounts, whose arrival triggers the one automatic scan.
@@ -140,9 +196,13 @@ func discoverAccountsCmd(providers []provider.Provider) tea.Cmd {
 	}
 }
 
-func fetchAccountCmd(providers []provider.Provider, account model.Account, gen int) tea.Cmd {
+// fetchTimeout bounds one account's whole scan: every service in every
+// selected region.
+const fetchTimeout = 2 * time.Minute
+
+func fetchAccountCmd(providers []provider.Provider, snapshots SnapshotStore, account model.Account, gen int) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
 		defer cancel()
 
 		for _, p := range providers {
@@ -150,7 +210,17 @@ func fetchAccountCmd(providers []provider.Provider, account model.Account, gen i
 				continue
 			}
 			res, err := p.FetchResources(ctx, account)
-			return resourcesMsg{account: account, resources: res, err: err, fetchedAt: time.Now(), gen: gen}
+			msg := resourcesMsg{account: account, resources: res, err: err, fetchedAt: time.Now(), gen: gen}
+			if snapshots != nil && (err == nil || model.IsPartial(err)) {
+				msg.diff, msg.saveErr = snapshots.Save(ctx, model.Snapshot{
+					Provider:  account.Provider,
+					Account:   account.Name,
+					Scope:     provider.ScopeOf(p, account),
+					ScannedAt: msg.fetchedAt,
+					Resources: res,
+				})
+			}
+			return msg
 		}
 		return resourcesMsg{account: account, fetchedAt: time.Now(), gen: gen}
 	}
@@ -184,6 +254,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for _, a := range m.accounts {
 			m.statuses[a.Name] = &model.AccountStatus{Account: a, Health: model.HealthWarn}
 		}
+		m.applyCached()
 		cmd := m.startFetchAll()
 		return m, cmd
 
@@ -198,14 +269,42 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.statuses[msg.account.Name] = st
 		}
 		st.LastRefresh = msg.fetchedAt
-		if msg.err != nil {
+		name := msg.account.Name
+		var pe *model.PartialError
+		switch {
+		case msg.err != nil && !errors.As(msg.err, &pe):
 			st.Health = model.HealthDown
 			st.Error = msg.err.Error()
-		} else {
+			m.issues[name] = []string{msg.err.Error()}
+			delete(m.notes, name)
+		default:
 			st.Health = model.HealthOK
 			st.Error = ""
+			delete(m.issues, name)
+			delete(m.notes, name)
+			if pe != nil {
+				// Skipped regions are expected; only failures warn.
+				if len(pe.Failures) > 0 {
+					st.Health = model.HealthWarn
+					st.Error = pe.Error()
+					m.issues[name] = pe.Failures
+				}
+				if len(pe.Skipped) > 0 {
+					m.notes[name] = pe.Skipped
+				}
+			}
+			if msg.saveErr != nil {
+				m.issues[name] = append(m.issues[name], "snapshot not saved: "+msg.saveErr.Error())
+			}
 			st.ResourceCount = len(msg.resources)
-			m.byAccount[msg.account.Name] = msg.resources
+			m.byAccount[name] = msg.resources
+			delete(m.cached, name)
+			if msg.diff != nil {
+				m.diffs[name] = msg.diff
+			} else if msg.saveErr == nil {
+				delete(m.diffs, name) // new baseline: nothing to compare with
+			}
+			m.rebuildIndex()
 		}
 		if !m.loadDone && m.settledCount() >= len(m.accounts) {
 			m.loadDone = true
@@ -256,8 +355,31 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Type == tea.KeyCtrlC {
 		return m, tea.Quit
 	}
+	if m.overlay != overlayNone {
+		return m.handleOverlayKey(msg)
+	}
 	if m.filtering {
 		return m.handleFilterKey(msg)
+	}
+	if m.detailOpen && m.focus == focusTable && !m.onSettings() {
+		if next, handled := m.handleDetailKey(msg.String()); handled {
+			return next, nil
+		}
+	}
+	switch msg.String() {
+	case "f", "ctrl+f":
+		m.closeDetail()
+		m.openOverlay(overlaySearch)
+		return m, nil
+	case "c":
+		m.openOverlay(overlayChanges)
+		return m, nil
+	case "e":
+		m.openOverlay(overlayIssues)
+		return m, nil
+	case "p":
+		m.openOverlay(overlayEntryPoints)
+		return m, nil
 	}
 	if m.onSettings() && m.focus == focusTable {
 		if next, cmd, handled := m.handleSettingsKey(msg); handled {
@@ -273,7 +395,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.sidebarIndex > 0 {
 				m.sidebarIndex--
 				m.cursor = 0
-				m.detailOpen = false
+				m.closeDetail()
 				m.filterQuery = ""
 			}
 		} else if m.cursor > 0 {
@@ -284,7 +406,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.sidebarIndex < m.settingsIndex() {
 				m.sidebarIndex++
 				m.cursor = 0
-				m.detailOpen = false
+				m.closeDetail()
 				m.filterQuery = ""
 			}
 		} else {
@@ -298,7 +420,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab":
 		m.tabIndex = (m.tabIndex + 1) % len(model.AllCategories)
 		m.cursor = 0
-		m.detailOpen = false
+		m.closeDetail()
 		m.filterQuery = ""
 	case "shift+tab":
 		m.tabIndex--
@@ -306,30 +428,31 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.tabIndex = len(model.AllCategories) - 1
 		}
 		m.cursor = 0
-		m.detailOpen = false
+		m.closeDetail()
 		m.filterQuery = ""
-	case "1", "2", "3", "4", "5":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 		idx := int(msg.String()[0] - '1')
 		if idx < len(model.AllCategories) {
 			m.tabIndex = idx
 			m.cursor = 0
-			m.detailOpen = false
+			m.closeDetail()
 			m.filterQuery = ""
 		}
 	case "enter":
 		if m.focus == focusSidebar && m.onSettings() {
 			m.focus = focusTable // open the settings area
 		} else if m.detailOpen {
-			m.detailOpen = false
+			m.closeDetail()
 		} else if m.focus == focusTable && len(m.visibleResources()) > 0 {
 			m.detailOpen = true
+			m.detailScroll, m.linkCursor, m.history = 0, 0, nil
 		}
 	case "esc":
 		if m.filterQuery != "" {
 			m.filterQuery = ""
 			m.cursor = 0
 		} else {
-			m.detailOpen = false
+			m.closeDetail()
 		}
 	case "/":
 		if !m.detailOpen && m.focus == focusTable && !m.onSettings() {

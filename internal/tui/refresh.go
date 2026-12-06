@@ -47,7 +47,7 @@ func (m *Model) startFetchAll() tea.Cmd {
 			continue
 		}
 		m.inFlight[a.Name] = m.scanGen
-		cmds = append(cmds, fetchAccountCmd(m.providers, a, m.scanGen))
+		cmds = append(cmds, fetchAccountCmd(m.providers, m.snapshots, a, m.scanGen))
 	}
 	if len(cmds) == 0 {
 		return nil

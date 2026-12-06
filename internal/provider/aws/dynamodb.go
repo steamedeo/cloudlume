@@ -11,39 +11,56 @@ import (
 	"github.com/steamedeo/cloudlume/internal/model"
 )
 
-func fetchDynamoDB(ctx context.Context, cfg awssdk.Config, account model.Account, region string) []model.Resource {
-	client := dynamodb.NewFromConfig(cfg)
+func fetchDynamoDB(ctx context.Context, s scope) ([]model.Resource, error) {
+	client := dynamodb.NewFromConfig(s.cfg)
 
-	var resources []model.Resource
+	var names []string
 	paginator := dynamodb.NewListTablesPaginator(client, &dynamodb.ListTablesInput{})
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(ctx)
 		if err != nil {
-			return resources
+			return nil, err
 		}
-		for _, name := range page.TableNames {
-			out, err := client.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: awssdk.String(name)})
-			if err != nil || out.Table == nil {
-				continue
-			}
-			resources = append(resources, tableToResource(*out.Table, account, region))
+		names = append(names, page.TableNames...)
+	}
+
+	results := make([]*model.Resource, len(names))
+	idx := make(map[string]int, len(names))
+	for i, n := range names {
+		idx[n] = i
+	}
+	forEach(names, 8, func(name string) {
+		out, err := client.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: awssdk.String(name)})
+		if err != nil || out.Table == nil {
+			return
+		}
+		r := tableToResource(s, *out.Table)
+		results[idx[name]] = &r
+	})
+
+	resources := make([]model.Resource, 0, len(names))
+	for _, r := range results {
+		if r != nil {
+			resources = append(resources, *r)
 		}
 	}
-	return resources
+	return resources, nil
 }
 
-func tableToResource(t types.TableDescription, account model.Account, region string) model.Resource {
+func tableToResource(s scope, t types.TableDescription) model.Resource {
 	name := awssdk.ToString(t.TableName)
-	status := string(t.TableStatus)
+	r := s.resource(model.CategoryDatabase, "dynamodb-table", name, "")
+	r.ARN = awssdk.ToString(t.TableArn)
+	r.Status = string(t.TableStatus)
 
-	health := model.HealthUnknown
+	r.Health = model.HealthUnknown
 	switch t.TableStatus {
 	case types.TableStatusActive:
-		health = model.HealthOK
+		r.Health = model.HealthOK
 	case types.TableStatusCreating, types.TableStatusUpdating:
-		health = model.HealthWarn
+		r.Health = model.HealthWarn
 	case types.TableStatusDeleting, types.TableStatusInaccessibleEncryptionCredentials, types.TableStatusArchiving:
-		health = model.HealthDown
+		r.Health = model.HealthDown
 	}
 
 	billingMode := "PROVISIONED"
@@ -70,24 +87,23 @@ func tableToResource(t types.TableDescription, account model.Account, region str
 		size = strconv.FormatInt(*t.TableSizeBytes/(1024*1024), 10) + " MB"
 	}
 
-	details := []model.Detail{
+	stream := ""
+	if t.StreamSpecification != nil && awssdk.ToBool(t.StreamSpecification.StreamEnabled) {
+		stream = string(t.StreamSpecification.StreamViewType)
+	}
+	// Event source mappings name the stream; it resolves to the table.
+	if a := awssdk.ToString(t.LatestStreamArn); a != "" {
+		r.Aliases = append(r.Aliases, a)
+	}
+
+	r.Details = []model.Detail{
 		{Label: "Billing Mode", Value: billingMode},
 		{Label: "Capacity", Value: capacity},
 		{Label: "Item Count", Value: itemCount},
 		{Label: "Size", Value: size},
+		{Label: "Stream", Value: stream},
+		{Label: "Global Replicas", Value: strconv.Itoa(len(t.Replicas))},
 		{Label: "Created", Value: formatTime(t.CreationDateTime)},
 	}
-
-	return model.Resource{
-		Provider: "aws",
-		Account:  account.Name,
-		Region:   region,
-		Category: model.CategoryDatabase,
-		Type:     "dynamodb-table",
-		ID:       name,
-		Name:     name,
-		Status:   status,
-		Health:   health,
-		Details:  details,
-	}
+	return r
 }

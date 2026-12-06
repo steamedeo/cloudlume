@@ -72,3 +72,8 @@ func (db *DB) Close() error {
 func (db *DB) Settings() *SettingsRepo {
 	return &SettingsRepo{db: db.sql}
 }
+
+// Snapshots returns the repository for resource scan history.
+func (db *DB) Snapshots() *SnapshotRepo {
+	return &SnapshotRepo{db: db.sql, keep: defaultKeepScans}
+}

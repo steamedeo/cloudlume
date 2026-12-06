@@ -28,6 +28,14 @@ region = eu-west-1
 
 [profile work-staging]
 region = eu-west-1
+sso_session = corp
+
+[sso-session corp]
+sso_start_url = https://example.awsapps.com/start
+
+[services local]
+s3 =
+  endpoint_url = http://localhost:4566
 `)
 	credsPath := writeTempFile(t, dir, "credentials", `
 [default]
