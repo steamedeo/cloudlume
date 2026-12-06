@@ -74,22 +74,3 @@ func credentialsFilePath() string {
 	}
 	return filepath.Join(home, ".aws", "credentials")
 }
-
-// profileRegion reads the "region" key for a profile directly out of the
-// shared config file, without establishing any AWS session. Returns "" if
-// unset.
-func profileRegion(profile string) string {
-	f, err := ini.Load(configFilePath())
-	if err != nil {
-		return ""
-	}
-	sectionName := "profile " + profile
-	if profile == "default" {
-		sectionName = "default"
-	}
-	section, err := f.GetSection(sectionName)
-	if err != nil {
-		return ""
-	}
-	return section.Key("region").String()
-}

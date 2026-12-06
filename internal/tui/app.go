@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -9,9 +10,10 @@ import (
 
 	"github.com/steamedeo/cloudlume/internal/model"
 	"github.com/steamedeo/cloudlume/internal/provider"
+	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
-const appVersion = "v0.1.0"
+const appVersion = "v0.2.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -30,7 +32,21 @@ const (
 // Model is cloudlume's root Bubble Tea model.
 type Model struct {
 	providers []provider.Provider
-	refresh   time.Duration
+
+	settings     settings.Settings   // last saved settings
+	settingsRepo settings.Repository // where settings are persisted
+	settingsPage settingsPage        // the settings area's editable draft
+
+	// scanGen is bumped whenever the scan scope changes (a settings save),
+	// so results of fetches started under the old scope are dropped
+	// instead of overwriting fresher ones.
+	scanGen int
+
+	// inFlight maps each account with a fetch running to the scan
+	// generation it was started under (see refresh.go).
+	inFlight     map[string]int
+	spinning     bool // the spinner tick loop is running
+	spinnerIndex int
 
 	accounts  []model.Account
 	statuses  map[string]*model.AccountStatus // key: account.Name
@@ -39,12 +55,11 @@ type Model struct {
 	accountsDiscovered bool // accountsMsg has arrived (possibly with zero accounts)
 	loadDone           bool // every account's first fetch has settled (ok or error)
 
-	sidebarIndex int // 0 = All Accounts, 1..N = accounts (sorted)
+	sidebarIndex int // 0 = All Accounts, 1..N = accounts (sorted), N+1 = Settings
 	tabIndex     int
 	cursor       int
 	focus        focus
 	detailOpen   bool // whether the selected resource's detail view is showing
-	paused       bool
 
 	filtering   bool   // currently typing into the fuzzy-filter input
 	filterQuery string // active fuzzy-filter query for the current tab
@@ -65,20 +80,49 @@ func (m Model) settledCount() int {
 	return settled
 }
 
-// New builds the initial model. providers should already be registered
-// (their init() functions ran via import side effects); refresh is the
-// polling interval for re-fetching resources.
-func New(providers []provider.Provider, refresh time.Duration) Model {
+// Options configures a new Model.
+type Options struct {
+	// Providers are the registered cloud backends to scan.
+	Providers []provider.Provider
+	// Settings are the saved settings the providers were configured with.
+	Settings settings.Settings
+	// SettingsRepo persists edits made on the settings page. If nil, the
+	// page still renders but saving reports an error.
+	SettingsRepo settings.Repository
+}
+
+// New builds the initial model. Providers should already be configured
+// with opts.Settings (see provider.ApplyRegions), since the first scan
+// starts as soon as the program runs.
+func New(opts Options) Model {
 	return Model{
-		providers: providers,
-		refresh:   refresh,
-		statuses:  map[string]*model.AccountStatus{},
-		byAccount: map[string][]model.Resource{},
+		providers:    opts.Providers,
+		settings:     opts.Settings,
+		settingsRepo: opts.SettingsRepo,
+		settingsPage: newSettingsPage(provider.AvailableRegions(opts.Providers), opts.Settings),
+		statuses:     map[string]*model.AccountStatus{},
+		byAccount:    map[string][]model.Resource{},
+		inFlight:     map[string]int{},
 	}
 }
 
+// Init discovers accounts, whose arrival triggers the one automatic scan.
+// After that, resources are only refetched on demand: the r key, or a
+// settings save that changes the scan scope.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(discoverAccountsCmd(m.providers), tick(m.refresh))
+	return discoverAccountsCmd(m.providers)
+}
+
+// settingsIndex is the sidebar index of the Settings row, pinned after
+// the last account.
+func (m Model) settingsIndex() int {
+	return len(m.accounts) + 1
+}
+
+// onSettings reports whether the Settings row is selected, i.e. the main
+// panel shows the settings area instead of resources.
+func (m Model) onSettings() bool {
+	return m.sidebarIndex == m.settingsIndex()
 }
 
 func discoverAccountsCmd(providers []provider.Provider) tea.Cmd {
@@ -96,7 +140,7 @@ func discoverAccountsCmd(providers []provider.Provider) tea.Cmd {
 	}
 }
 
-func fetchAccountCmd(providers []provider.Provider, account model.Account) tea.Cmd {
+func fetchAccountCmd(providers []provider.Provider, account model.Account, gen int) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
@@ -106,14 +150,10 @@ func fetchAccountCmd(providers []provider.Provider, account model.Account) tea.C
 				continue
 			}
 			res, err := p.FetchResources(ctx, account)
-			return resourcesMsg{account: account, resources: res, err: err, fetchedAt: time.Now()}
+			return resourcesMsg{account: account, resources: res, err: err, fetchedAt: time.Now(), gen: gen}
 		}
-		return resourcesMsg{account: account, fetchedAt: time.Now()}
+		return resourcesMsg{account: account, fetchedAt: time.Now(), gen: gen}
 	}
-}
-
-func tick(d time.Duration) tea.Cmd {
-	return tea.Tick(d, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
 func (m Model) sortedAccountNames() []string {
@@ -141,14 +181,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.accounts) == 0 {
 			m.loadDone = true
 		}
-		var cmds []tea.Cmd
 		for _, a := range m.accounts {
 			m.statuses[a.Name] = &model.AccountStatus{Account: a, Health: model.HealthWarn}
-			cmds = append(cmds, fetchAccountCmd(m.providers, a))
 		}
-		return m, tea.Batch(cmds...)
+		cmd := m.startFetchAll()
+		return m, cmd
 
 	case resourcesMsg:
+		m.finishFetch(msg.account.Name, msg.gen)
+		if msg.gen != m.scanGen {
+			return m, nil // started before the scan scope changed; a newer fetch is in flight
+		}
 		st := m.statuses[msg.account.Name]
 		if st == nil {
 			st = &model.AccountStatus{Account: msg.account}
@@ -170,18 +213,43 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clampCursor()
 		return m, nil
 
-	case tickMsg:
-		if m.paused {
-			return m, tick(m.refresh)
-		}
-		var cmds []tea.Cmd
-		cmds = append(cmds, tick(m.refresh))
-		for _, a := range m.accounts {
-			cmds = append(cmds, fetchAccountCmd(m.providers, a))
-		}
-		return m, tea.Batch(cmds...)
+	case spinnerTickMsg:
+		return m.advanceSpinner()
+
+	case settingsSavedMsg:
+		return m.applySavedSettings(msg)
 	}
 	return m, nil
+}
+
+// applySavedSettings handles the outcome of a settings save. On success
+// the new regions go to the providers and every account is rescanned
+// right away, rather than at the next tick.
+func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
+	p := &m.settingsPage
+	p.saving = false
+	if msg.err != nil {
+		p.notice, p.noticeKind = "save failed: "+msg.err.Error(), noticeErr
+		return m, nil
+	}
+
+	m.settings = msg.settings
+	p.reset(m.settings)
+	provider.ApplyRegions(m.providers, m.settings.Regions)
+
+	n := len(m.settings.Regions)
+	p.notice, p.noticeKind = fmt.Sprintf("saved · rescanning %d %s", n, plural(n, "region", "regions")), noticeOK
+
+	m.scanGen++
+	cmd := m.startFetchAll()
+	return m, cmd
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -190,6 +258,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.filtering {
 		return m.handleFilterKey(msg)
+	}
+	if m.onSettings() && m.focus == focusTable {
+		if next, cmd, handled := m.handleSettingsKey(msg); handled {
+			return next, cmd
+		}
 	}
 
 	switch msg.String() {
@@ -208,7 +281,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "down", "j":
 		if m.focus == focusSidebar {
-			if m.sidebarIndex < len(m.accounts) {
+			if m.sidebarIndex < m.settingsIndex() {
 				m.sidebarIndex++
 				m.cursor = 0
 				m.detailOpen = false
@@ -244,7 +317,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.filterQuery = ""
 		}
 	case "enter":
-		if m.detailOpen {
+		if m.focus == focusSidebar && m.onSettings() {
+			m.focus = focusTable // open the settings area
+		} else if m.detailOpen {
 			m.detailOpen = false
 		} else if m.focus == focusTable && len(m.visibleResources()) > 0 {
 			m.detailOpen = true
@@ -257,17 +332,13 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.detailOpen = false
 		}
 	case "/":
-		if !m.detailOpen && m.focus == focusTable {
+		if !m.detailOpen && m.focus == focusTable && !m.onSettings() {
 			m.filtering = true
 		}
-	case "p":
-		m.paused = !m.paused
 	case "r":
-		var cmds []tea.Cmd
-		for _, a := range m.accounts {
-			cmds = append(cmds, fetchAccountCmd(m.providers, a))
-		}
-		return m, tea.Batch(cmds...)
+		// startFetchAll mutates m, so it must run before m is returned.
+		cmd := m.startFetchAll()
+		return m, cmd
 	}
 	return m, nil
 }
@@ -296,8 +367,8 @@ func (m Model) handleFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// selectedAccountName returns "" for the aggregated view, else the chosen
-// account's name.
+// selectedAccountName returns "" for the aggregated view (and the
+// Settings row, which shows no resources), else the chosen account's name.
 func (m Model) selectedAccountName() string {
 	if m.sidebarIndex == 0 {
 		return ""

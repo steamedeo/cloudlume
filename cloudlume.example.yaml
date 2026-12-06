@@ -1,11 +1,8 @@
 # Copy to cloudlume.yaml (working directory) or ~/.cloudlume.yaml to
 # customize. Every field is optional.
 
-# How often resources are re-polled.
-refreshInterval: 30s
-
-# Per-profile region overrides. Without an entry, cloudlume uses the
-# profile's own configured region (falling back to us-east-1).
+# Per-profile region overrides. Without an entry, cloudlume scans the
+# regions selected on the in-app Settings page (us-east-1 by default).
 regions:
   work-prod:
     - us-east-1

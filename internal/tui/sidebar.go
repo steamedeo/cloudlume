@@ -24,7 +24,7 @@ func (m Model) renderSidebar(height int) string {
 	for _, rs := range m.byAccount {
 		totalResources += len(rs)
 	}
-	rows = append(rows, m.sidebarRow(sidebarAll, model.HealthOK, totalResources, m.sidebarIndex == 0))
+	rows = append(rows, m.sidebarRow(sidebarAll, model.HealthOK, totalResources, m.sidebarIndex == 0, m.refreshing()))
 
 	for i, name := range m.sortedAccountNames() {
 		st := m.statuses[name]
@@ -34,21 +34,77 @@ func (m Model) renderSidebar(height int) string {
 			health = st.Health
 			count = st.ResourceCount
 		}
-		rows = append(rows, m.sidebarRow(name, health, count, m.sidebarIndex == i+1))
+		rows = append(rows, m.sidebarRow(name, health, count, m.sidebarIndex == i+1, m.isFetching(name)))
 	}
 
-	// Never emit more lines than the card has room for — an overflowing
-	// sidebar would wrap/spill past its box and break the side-by-side
-	// join with the main panel.
+	// The Settings row is pinned to the bottom of the card, under a
+	// divider. Account rows get whatever height is left: never emit more
+	// lines than the card has room for, or the sidebar would spill past
+	// its box and break the side-by-side join with the main panel.
+	footer := []string{
+		dimStyle.Render(strings.Repeat("─", sidebarWidth-cardPaddingX)),
+		m.settingsRow(m.onSettings()),
+	}
+	room := height - len(footer)
+	if room < 0 {
+		room = 0
+	}
+	if len(rows) > room {
+		rows = rows[:room]
+	}
+	for len(rows) < room {
+		rows = append(rows, "")
+	}
+	rows = append(rows, footer...)
 	if len(rows) > height {
-		rows = rows[:height]
+		rows = rows[len(rows)-height:] // tiny terminals: keep Settings visible
 	}
 
 	content := strings.Join(rows, "\n")
 	return style.Width(sidebarWidth).Height(height).Render(content)
 }
 
-func (m Model) sidebarRow(name string, health model.Health, count int, selected bool) string {
+// settingsRow renders the pinned Settings entry: the same selection
+// indicator as account rows, with the region count (or an unsaved-edits
+// marker) where accounts show their resource count.
+func (m Model) settingsRow(selected bool) string {
+	inner := sidebarWidth - cardPaddingX
+
+	bg := colBgCard
+	labelColor := colText
+	if selected {
+		bg = colBgCardHi
+		labelColor = colSky
+	}
+	base := lipgloss.NewStyle().Background(bg)
+
+	indicator := base.Foreground(bg).Render("▎")
+	if selected {
+		indicator = base.Foreground(colSky).Render("▎")
+	}
+	icon := base.Foreground(colViolet).Render("≡")
+	label := base.Foreground(labelColor).Bold(selected).Render("Settings")
+	left := indicator + base.Render(" ") + icon + base.Render(" ") + label
+
+	var right string
+	if m.settingsPage.dirty(m.settings) {
+		right = base.Foreground(colAmber).Render("unsaved")
+	} else {
+		n := len(m.settings.Regions)
+		right = base.Foreground(colDim).Render(fmt.Sprintf("%d %s", n, plural(n, "region", "regions")))
+	}
+
+	pad := inner - lipgloss.Width(left) - lipgloss.Width(right)
+	if pad < 1 {
+		return padLine(left, inner, bg)
+	}
+	return left + base.Render(strings.Repeat(" ", pad)) + right
+}
+
+// sidebarRow renders one account row. While the account is being fetched
+// its health dot becomes the refresh spinner (same width, so nothing
+// shifts).
+func (m Model) sidebarRow(name string, health model.Health, count int, selected, fetching bool) string {
 	// One indicator column + one space, dot + space, then name/pad/count.
 	inner := sidebarWidth - cardPaddingX // usable width inside the card's padding
 	const indicatorWidth = 2             // "▎ "
@@ -73,6 +129,9 @@ func (m Model) sidebarRow(name string, health model.Health, count int, selected 
 	}
 
 	dot := lipgloss.NewStyle().Foreground(healthColor(health)).Background(bg).Render("●")
+	if fetching {
+		dot = lipgloss.NewStyle().Foreground(colSky).Background(bg).Render(m.spinnerFrame())
+	}
 	nameRendered := lipgloss.NewStyle().Foreground(nameColor).Background(bg).Bold(selected).Render(name)
 	label := fmt.Sprintf("%s %s %s", indicator, dot, nameRendered)
 

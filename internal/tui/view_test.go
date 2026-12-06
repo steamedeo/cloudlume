@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/steamedeo/cloudlume/internal/model"
+	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
 // TestViewFitsTerminalWidth guards against the sidebar+main layout math
@@ -16,7 +17,7 @@ import (
 // again: every rendered line must be exactly m.width wide, or the outer
 // page style soft-wraps it and the whole layout corrupts below that row.
 func TestViewFitsTerminalWidth(t *testing.T) {
-	m := New(nil, time.Minute)
+	m := New(Options{Settings: settings.Default()})
 	m.accounts = []model.Account{{Provider: "aws", Name: "default", Region: "us-east-1"}}
 	m.statuses["default"] = &model.AccountStatus{
 		Account: m.accounts[0], Health: model.HealthOK,

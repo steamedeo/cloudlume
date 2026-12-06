@@ -61,7 +61,14 @@ type Account struct {
 	Region   string // default region for this account
 }
 
-// AccountStatus tracks the live health of one account's polling loop.
+// Region is one selectable location a provider can scan, e.g.
+// {Code: "eu-west-1", Name: "Europe (Ireland)"}.
+type Region struct {
+	Code string
+	Name string
+}
+
+// AccountStatus tracks the health of one account's most recent fetch.
 type AccountStatus struct {
 	Account       Account
 	Health        Health

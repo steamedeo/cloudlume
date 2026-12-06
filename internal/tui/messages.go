@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/steamedeo/cloudlume/internal/model"
+	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
 // accountsMsg carries the full set of accounts discovered across every
@@ -19,7 +20,12 @@ type resourcesMsg struct {
 	resources []model.Resource
 	err       error
 	fetchedAt time.Time
+	gen       int // Model.scanGen when the fetch started
 }
 
-// tickMsg drives the periodic refresh loop.
-type tickMsg struct{}
+// settingsSavedMsg reports the outcome of persisting the settings page's
+// draft; settings is what was saved.
+type settingsSavedMsg struct {
+	settings settings.Settings
+	err      error
+}

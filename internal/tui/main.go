@@ -71,6 +71,10 @@ func (m Model) renderFilterBar(width int) string {
 }
 
 func (m Model) renderMain(width, height int) string {
+	if m.onSettings() {
+		return m.renderSettingsMain(width, height)
+	}
+
 	resources := m.visibleResources()
 	showAccountCol := m.selectedAccountName() == ""
 
@@ -98,7 +102,27 @@ func (m Model) renderMain(width, height int) string {
 	// main panel would spill past its box and break the side-by-side join
 	// with the sidebar.
 	body = clampLines(body, height)
+	return m.mainCard(body, width, height)
+}
 
+// renderSettingsMain renders the settings area in the main panel, with the
+// same card frame and header/divider rhythm as the resource view.
+func (m Model) renderSettingsMain(width, height int) string {
+	innerWidth := width - cardPaddingX
+	contentHeight := height - 2 // header + divider
+	if contentHeight < 3 {
+		contentHeight = 3
+	}
+
+	body := m.renderSettingsHeader(innerWidth) + "\n" +
+		dimStyle.Render(strings.Repeat("─", innerWidth)) + "\n" +
+		m.renderSettingsBody(innerWidth, contentHeight)
+	return m.mainCard(clampLines(body, height), width, height)
+}
+
+// mainCard frames main-panel content, highlighting the border when the
+// panel has focus.
+func (m Model) mainCard(body string, width, height int) string {
 	style := cardStyle
 	if m.focus == focusTable {
 		style = cardStyleFocused

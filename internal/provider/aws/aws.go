@@ -14,34 +14,34 @@ import (
 
 	"github.com/steamedeo/cloudlume/internal/config"
 	"github.com/steamedeo/cloudlume/internal/model"
+	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
-const defaultRegion = "us-east-1"
-
-// Provider is the AWS backend. It is stateful only in that it remembers,
-// per profile, which regions to poll — everything else is fetched fresh.
+// Provider is the AWS backend. Its only state is which regions to scan:
+// the user's selection from the settings page, which can change while the
+// app is running. Everything else is fetched fresh.
 type Provider struct {
 	cfg config.Config
 
-	mu               sync.RWMutex
-	regionsByAccount map[string][]string
+	mu              sync.RWMutex
+	selectedRegions []string
 }
 
 // New constructs an AWS provider using the given cloudlume settings for
-// region overrides and profile exclusions.
+// per-profile region overrides and profile exclusions. It scans
+// settings.DefaultRegion until SetRegions is called.
 func New(cfg config.Config) *Provider {
 	return &Provider{
-		cfg:              cfg,
-		regionsByAccount: map[string][]string{},
+		cfg:             cfg,
+		selectedRegions: []string{settings.DefaultRegion},
 	}
 }
 
 func (p *Provider) Name() string { return "aws" }
 
-// Accounts discovers every local AWS profile and resolves the region(s)
-// each one should be polled in: an explicit override from cloudlume's own
-// config, else the profile's own configured region, else a hardcoded
-// fallback so the tool never queries zero regions.
+// Accounts discovers every local AWS profile not excluded in cloudlume's
+// own config. Which regions each one is scanned in is resolved per fetch
+// (see regionsFor), so a settings change applies without rediscovery.
 func (p *Provider) Accounts(ctx context.Context) ([]model.Account, error) {
 	names := discoverProfiles()
 	if len(names) == 0 {
@@ -53,40 +53,31 @@ func (p *Provider) Accounts(ctx context.Context) ([]model.Account, error) {
 		if p.cfg.IsExcluded(name) {
 			continue
 		}
-
-		region := profileRegion(name)
-		if region == "" {
-			region = defaultRegion
-		}
-
-		regions := []string{region}
-		if override, ok := p.cfg.RegionsFor(name); ok {
-			regions = override
-		}
-
-		p.mu.Lock()
-		p.regionsByAccount[name] = regions
-		p.mu.Unlock()
-
 		accounts = append(accounts, model.Account{
 			Provider: p.Name(),
 			Name:     name,
-			Region:   regions[0],
+			Region:   p.regionsFor(name)[0],
 		})
 	}
 	return accounts, nil
 }
 
-func (p *Provider) regionsFor(account model.Account) []string {
+// regionsFor resolves the regions to scan for one profile: an explicit
+// per-profile override from cloudlume.yaml wins, otherwise the regions
+// selected on the settings page. It never returns an empty list.
+func (p *Provider) regionsFor(profile string) []string {
+	if override, ok := p.cfg.RegionsFor(profile); ok {
+		return override
+	}
+
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	if r, ok := p.regionsByAccount[account.Name]; ok && len(r) > 0 {
-		return r
+	if len(p.selectedRegions) > 0 {
+		out := make([]string, len(p.selectedRegions))
+		copy(out, p.selectedRegions)
+		return out
 	}
-	if account.Region != "" {
-		return []string{account.Region}
-	}
-	return []string{defaultRegion}
+	return []string{settings.DefaultRegion}
 }
 
 // loadConfig builds an aws.Config for one profile+region, using the
@@ -105,7 +96,7 @@ func loadConfig(ctx context.Context, profile, region string) (awssdk.Config, err
 // failures (e.g. a service not available, or a permissions gap) are
 // attached to the account status rather than aborting the whole fetch.
 func (p *Provider) FetchResources(ctx context.Context, account model.Account) ([]model.Resource, error) {
-	regions := p.regionsFor(account)
+	regions := p.regionsFor(account.Name)
 
 	var (
 		mu        sync.Mutex

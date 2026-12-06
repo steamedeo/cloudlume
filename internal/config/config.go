@@ -6,7 +6,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -15,23 +14,19 @@ import (
 // current directory or ~/.cloudlume.yaml. Every field is optional; a
 // missing file just means "use provider defaults everywhere".
 type Config struct {
-	// RefreshInterval controls how often resources are re-polled.
-	RefreshInterval time.Duration `yaml:"refreshInterval"`
-
 	// Regions maps an account/profile name to an explicit list of regions
-	// to query, overriding that profile's own default region. A "*" key
-	// sets the default override for any profile not otherwise listed.
+	// to query, overriding the regions selected on the in-app settings
+	// page. A "*" key overrides them for every profile not otherwise
+	// listed.
 	Regions map[string][]string `yaml:"regions"`
 
 	// Exclude lists profile names to skip entirely during auto-discovery.
 	Exclude []string `yaml:"exclude"`
 }
 
-const defaultRefresh = 30 * time.Second
-
 // Default returns the config used when no file is found.
 func Default() Config {
-	return Config{RefreshInterval: defaultRefresh}
+	return Config{}
 }
 
 // Load reads cloudlume.yaml from the working directory, falling back to
@@ -50,9 +45,6 @@ func Load() (Config, error) {
 	}
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return cfg, err
-	}
-	if cfg.RefreshInterval <= 0 {
-		cfg.RefreshInterval = defaultRefresh
 	}
 	return cfg, nil
 }

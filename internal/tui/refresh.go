@@ -1,0 +1,96 @@
+package tui
+
+import (
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// spinnerFrames animate in-flight fetches. Braille cells are one column
+// wide in every terminal, so swapping them never shifts the layout.
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+const spinnerInterval = 100 * time.Millisecond
+
+// spinnerTickMsg advances the refresh spinner by one frame.
+type spinnerTickMsg struct{}
+
+func spinnerTick() tea.Cmd {
+	return tea.Tick(spinnerInterval, func(time.Time) tea.Msg { return spinnerTickMsg{} })
+}
+
+// refreshing reports whether any account has a fetch in flight.
+func (m Model) refreshing() bool {
+	return len(m.inFlight) > 0
+}
+
+// isFetching reports whether one account has a fetch in flight.
+func (m Model) isFetching(account string) bool {
+	_, ok := m.inFlight[account]
+	return ok
+}
+
+// spinnerFrame is the current spinner glyph.
+func (m Model) spinnerFrame() string {
+	return spinnerFrames[m.spinnerIndex%len(spinnerFrames)]
+}
+
+// startFetchAll starts a fetch for every account that doesn't already have
+// one in flight under the current scan generation. Skipping those keeps
+// `r` mashing from stacking duplicate API calls. Fetches from an older
+// generation (a settings change) don't count: their results will be
+// dropped, so those accounts are fetched again.
+func (m *Model) startFetchAll() tea.Cmd {
+	var cmds []tea.Cmd
+	for _, a := range m.accounts {
+		if gen, ok := m.inFlight[a.Name]; ok && gen == m.scanGen {
+			continue
+		}
+		m.inFlight[a.Name] = m.scanGen
+		cmds = append(cmds, fetchAccountCmd(m.providers, a, m.scanGen))
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(append(cmds, m.ensureSpinner())...)
+}
+
+// finishFetch records that a fetch from generation gen returned. Only the
+// fetch the account is currently waiting on clears it.
+func (m *Model) finishFetch(account string, gen int) {
+	if m.inFlight[account] == gen {
+		delete(m.inFlight, account)
+	}
+}
+
+// ensureSpinner starts the spinner loop unless it is already running, so
+// overlapping refreshes never run two loops at double speed.
+func (m *Model) ensureSpinner() tea.Cmd {
+	if m.spinning {
+		return nil
+	}
+	m.spinning = true
+	return spinnerTick()
+}
+
+// advanceSpinner handles a spinner tick: next frame while anything is in
+// flight, otherwise the loop stops until the next refresh starts it.
+func (m Model) advanceSpinner() (Model, tea.Cmd) {
+	if !m.refreshing() {
+		m.spinning = false
+		return m, nil
+	}
+	m.spinnerIndex++
+	return m, spinnerTick()
+}
+
+// lastSynced is the most recent time any account's fetch completed.
+func (m Model) lastSynced() time.Time {
+	var latest time.Time
+	for _, st := range m.statuses {
+		if st.LastRefresh.After(latest) {
+			latest = st.LastRefresh
+		}
+	}
+	return latest
+}

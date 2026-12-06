@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -12,7 +11,7 @@ import (
 
 func (m Model) renderHeader() string {
 	wordmark := gradientText("cloudlume", hexSky, hexViolet, true)
-	tagline := lipgloss.NewStyle().Foreground(colDim).Background(colBgPage).Render(" · local cloud resources, live")
+	tagline := lipgloss.NewStyle().Foreground(colDim).Background(colBgPage).Render(" · local cloud resources")
 
 	ok, warn, down := 0, 0, 0
 	for _, st := range m.statuses {
@@ -36,26 +35,35 @@ func (m Model) renderHeader() string {
 	if down > 0 {
 		pills = append(pills, pill(fmt.Sprintf("%d ERROR", down), colRed, true))
 	}
-	if m.paused {
-		pills = append(pills, pill("PAUSED", colViolet, true))
+	if m.refreshing() {
+		pills = append(pills, pill(m.spinnerFrame()+" REFRESHING", colSky, true))
 	}
 	status := strings.Join(pills, " ")
 
-	clock := lipgloss.NewStyle().Foreground(colText).Background(colBgPage).Render(time.Now().Format("15:04:05"))
+	// When the last fetch landed. Refresh is manual, so this is how stale
+	// the data is, and it shows a refresh that changed nothing still
+	// completed. There is no wall clock: the view only redraws on input
+	// or fetch events, so a clock would sit frozen.
+	var synced string
+	if t := m.lastSynced(); !t.IsZero() {
+		synced = lipgloss.NewStyle().Foreground(colText).Background(colBgPage).
+			Render("synced " + t.Format("15:04:05"))
+	}
 
 	left := wordmark + tagline
 	right := status
-	if right != "" {
+	if right != "" && synced != "" {
 		right += "  "
 	}
-	right += clock
+	right += synced
 
 	leftW := lipgloss.Width(left)
 	rightW := lipgloss.Width(right)
 	// If there's no room for both sides, drop the right side (status
-	// pills/clock are decorative) rather than let the line run wider than
-	// the terminal — an overlong line gets soft-wrapped by the outer page
-	// style, which corrupts the whole layout below it, not just this row.
+	// pills/sync time are decorative) rather than let the line run wider
+	// than the terminal — an overlong line gets soft-wrapped by the outer
+	// page style, which corrupts the whole layout below it, not just this
+	// row.
 	var line string
 	if leftW+1+rightW > m.width {
 		line = padLine(left, m.width, colBgPage)
@@ -71,9 +79,14 @@ func (m Model) renderHeader() string {
 }
 
 func (m Model) renderFooter() string {
-	legend := "↑/↓ select   ←/→ panel   enter details   / filter   tab/1-5 category   p pause   r refresh   q quit"
-	if m.filtering {
+	legend := "↑/↓ select   ←/→ panel   enter details   / filter   tab/1-5 category   r refresh   q quit"
+	switch {
+	case m.filtering:
 		legend = "type to search   enter confirm   esc cancel"
+	case m.onSettings() && m.focus == focusTable:
+		legend = "↑/↓ move   space toggle   enter save & rescan   esc discard   ← accounts   q quit"
+	case m.onSettings():
+		legend = "↑/↓ select   enter/→ open settings   r refresh   q quit"
 	}
 	left := footerDimStyle.Render(legend)
 	right := footerDimStyle.Render(fmt.Sprintf("cloudlume %s", appVersion))

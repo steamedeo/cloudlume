@@ -43,10 +43,3 @@ func TestIsExcluded(t *testing.T) {
 		t.Fatal("did not expect work-prod to be excluded")
 	}
 }
-
-func TestDefault(t *testing.T) {
-	cfg := Default()
-	if cfg.RefreshInterval <= 0 {
-		t.Fatalf("expected a positive default refresh interval, got %v", cfg.RefreshInterval)
-	}
-}

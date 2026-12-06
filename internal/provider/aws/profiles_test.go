@@ -56,25 +56,3 @@ aws_access_key_id = x
 		}
 	}
 }
-
-func TestProfileRegion(t *testing.T) {
-	dir := t.TempDir()
-	configPath := writeTempFile(t, dir, "config", `
-[default]
-region = us-east-1
-
-[profile work-prod]
-region = eu-west-1
-`)
-	t.Setenv("AWS_CONFIG_FILE", configPath)
-
-	if r := profileRegion("work-prod"); r != "eu-west-1" {
-		t.Fatalf("got region %q, want eu-west-1", r)
-	}
-	if r := profileRegion("default"); r != "us-east-1" {
-		t.Fatalf("got region %q, want us-east-1", r)
-	}
-	if r := profileRegion("does-not-exist"); r != "" {
-		t.Fatalf("got region %q, want empty", r)
-	}
-}

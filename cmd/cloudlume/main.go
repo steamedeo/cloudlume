@@ -1,8 +1,9 @@
 // Command cloudlume is a k9s-style TUI that maps cloud resources found via
-// local credentials into one live, organized dashboard.
+// local credentials into one organized dashboard.
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -11,23 +12,55 @@ import (
 	"github.com/steamedeo/cloudlume/internal/config"
 	"github.com/steamedeo/cloudlume/internal/provider"
 	"github.com/steamedeo/cloudlume/internal/provider/aws"
+	"github.com/steamedeo/cloudlume/internal/store"
 	"github.com/steamedeo/cloudlume/internal/tui"
 )
 
 func main() {
-	cfg, err := config.Load()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "cloudlume: failed to load config: %v\n", err)
-		os.Exit(1)
-	}
-
-	provider.Register(aws.New(cfg))
-
-	m := tui.New(provider.All(), cfg.RefreshInterval)
-
-	p := tea.NewProgram(m, tea.WithAltScreen())
-	if _, err := p.Run(); err != nil {
+	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "cloudlume: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func run() error {
+	ctx := context.Background()
+
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	dbPath, err := store.DefaultPath()
+	if err != nil {
+		return err
+	}
+	db, err := store.Open(ctx, dbPath)
+	if err != nil {
+		return fmt.Errorf("open local database %s: %w", dbPath, err)
+	}
+	defer func() { _ = db.Close() }()
+
+	settingsRepo := db.Settings()
+	saved, err := settingsRepo.Load(ctx)
+	if err != nil {
+		return err
+	}
+
+	provider.Register(aws.New(cfg))
+	providers := provider.All()
+
+	// Scope providers to the saved regions before the first scan starts.
+	provider.ApplyRegions(providers, saved.Regions)
+
+	m := tui.New(tui.Options{
+		Providers:    providers,
+		Settings:     saved,
+		SettingsRepo: settingsRepo,
+	})
+
+	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+		return err
+	}
+	return nil
 }
