@@ -144,6 +144,9 @@ func renderLink(l detailLink, width int) string {
 		where = "not scanned"
 	}
 	s := fmt.Sprintf(" %s %s %s  (%s)", arrow, kind, target, where)
+	if l.Manual != nil {
+		s += "  manual"
+	}
 	if l.Via != "" {
 		s += "  via " + l.Via
 	}
@@ -164,6 +167,10 @@ func (m Model) renderDetailView(resources []model.Resource, width, height int) s
 	hint := "esc back"
 	if len(m.history) > 0 {
 		hint = fmt.Sprintf("esc back (%d)", len(m.history))
+	}
+	hint = "a add relation   " + hint
+	if m.selectedManualLink() != nil {
+		hint = "d remove relation   " + hint
 	}
 	if len(links) > 0 {
 		hint = "↑/↓ relation   enter follow   " + hint
@@ -219,7 +226,14 @@ func (m Model) renderDetailView(resources []model.Resource, width, height int) s
 	} else {
 		out = append(out, "")
 	}
-	out = append(out, dimStyle.Render(truncate(hint, width)))
+	switch {
+	case m.notice.err:
+		out = append(out, lipgloss.NewStyle().Foreground(colRed).Render(truncate(m.notice.text, width)))
+	case m.notice.text != "":
+		out = append(out, lipgloss.NewStyle().Foreground(colGreen).Render(truncate(m.notice.text, width)))
+	default:
+		out = append(out, dimStyle.Render(truncate(hint, width)))
+	}
 	return strings.Join(out, "\n")
 }
 

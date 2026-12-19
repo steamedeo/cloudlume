@@ -102,7 +102,9 @@ const (
 	RelSecuredBy    RelationKind = "secured-by"      // resource → security group
 	RelAllowsFrom   RelationKind = "allows-from"     // security group → group it admits traffic from
 	RelRunsIn       RelationKind = "runs-in"         // ECS service → cluster
-	RelReadsWrites  RelationKind = "uses"            // generic data dependency
+	RelReads        RelationKind = "reads"           // compute → data
+	RelWrites       RelationKind = "writes"          // compute → data
+	RelReadsWrites  RelationKind = "reads/writes"    // compute → data
 	RelUnclassified RelationKind = "related-to"
 )
 
@@ -120,6 +122,15 @@ type Relation struct {
 	Target   string
 	Via      string // where the link was found, e.g. "event source mapping", "origin"
 	Incoming bool
+}
+
+// Edge is a relation that no resource's configuration holds: one the user
+// added by hand. Both ends are resource keys (see Resource.Key), and it
+// reads "From <Kind> To".
+type Edge struct {
+	From string
+	Kind RelationKind
+	To   string
 }
 
 // Detail is a single labeled field shown in a resource's detail card.

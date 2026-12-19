@@ -9,12 +9,13 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/steamedeo/cloudlume/internal/links"
 	"github.com/steamedeo/cloudlume/internal/model"
 	"github.com/steamedeo/cloudlume/internal/provider"
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
-const appVersion = "v0.3.0"
+const appVersion = "v0.4.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -40,6 +41,7 @@ const (
 	overlayChanges                 // what changed since each account's previous scan
 	overlayIssues                  // services that could not be read
 	overlayEntryPoints             // what can be reached from the internet
+	overlayLink                    // adding manual relations (see linkeditor.go)
 )
 
 // SnapshotStore persists each account scan and reports what changed
@@ -79,8 +81,12 @@ type Model struct {
 	diffs     map[string]*model.Diff    // key: account.Name; changes in its latest scan
 	marks     map[string]string         // resource key → "+" (new) or "~" (changed)
 
+	linksRepo links.Repository // where manual relations are persisted
+	manual    []model.Edge     // the saved manual relations
+
 	// all is every account's resources in one slice and graph indexes it;
-	// both are rebuilt whenever any account's resources change.
+	// both are rebuilt whenever any account's resources or the manual
+	// relations change.
 	all   []model.Resource
 	graph *model.Graph
 
@@ -100,6 +106,8 @@ type Model struct {
 	overlayQuery  string
 	overlayCursor int
 	overlayItems  []listItem // rows of the changes/issues overlays
+	linkEditor    linkEditor // state of overlayLink
+	notice        notice     // outcome of the last relation change
 
 	filtering   bool   // currently typing into the fuzzy-filter input
 	filterQuery string // active fuzzy-filter query for the current tab
@@ -134,6 +142,11 @@ type Options struct {
 	Snapshots SnapshotStore
 	// Cached are the last saved snapshots, shown until live scans land.
 	Cached []model.Snapshot
+	// LinksRepo persists relations added by hand. If nil, adding or
+	// deleting one reports an error.
+	LinksRepo links.Repository
+	// Links are the manual relations already saved in LinksRepo.
+	Links []model.Edge
 }
 
 // New builds the initial model. Providers should already be configured
@@ -155,6 +168,8 @@ func New(opts Options) Model {
 		pending:      map[string]model.Snapshot{},
 		diffs:        map[string]*model.Diff{},
 		marks:        map[string]string{},
+		linksRepo:    opts.LinksRepo,
+		manual:       opts.Links,
 	}
 	for _, snap := range opts.Cached {
 		m.pending[snap.Account] = snap
@@ -317,6 +332,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case settingsSavedMsg:
 		return m.applySavedSettings(msg)
+
+	case linksChangedMsg:
+		return m.applyLinksChanged(msg), nil
 	}
 	return m, nil
 }
@@ -355,6 +373,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Type == tea.KeyCtrlC {
 		return m, tea.Quit
 	}
+	m.notice = notice{}
 	if m.overlay != overlayNone {
 		return m.handleOverlayKey(msg)
 	}
@@ -362,6 +381,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleFilterKey(msg)
 	}
 	if m.detailOpen && m.focus == focusTable && !m.onSettings() {
+		switch msg.String() {
+		case "a":
+			if r := m.selectedResource(); r != nil {
+				m.openLinkEditor(*r)
+			}
+			return m, nil
+		case "d":
+			if e := m.selectedManualLink(); e != nil {
+				return m, deleteLinkCmd(m.linksRepo, *e)
+			}
+			return m, nil
+		}
 		if next, handled := m.handleDetailKey(msg.String()); handled {
 			return next, nil
 		}

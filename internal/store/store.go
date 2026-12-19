@@ -73,6 +73,11 @@ func (db *DB) Settings() *SettingsRepo {
 	return &SettingsRepo{db: db.sql}
 }
 
+// Links returns the repository for user-added relations.
+func (db *DB) Links() *LinksRepo {
+	return &LinksRepo{db: db.sql}
+}
+
 // Snapshots returns the repository for resource scan history.
 func (db *DB) Snapshots() *SnapshotRepo {
 	return &SnapshotRepo{db: db.sql, keep: defaultKeepScans}

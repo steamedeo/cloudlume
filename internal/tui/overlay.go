@@ -142,6 +142,7 @@ func (m *Model) closeOverlay() {
 	m.overlayItems = nil
 	m.overlayQuery = ""
 	m.overlayCursor = 0
+	m.linkEditor = linkEditor{}
 }
 
 // overlayRows is how many selectable rows the open overlay has.
@@ -153,6 +154,9 @@ func (m Model) overlayRows() int {
 }
 
 func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.overlay == overlayLink {
+		return m.handleLinkEditorKey(msg)
+	}
 	switch msg.Type {
 	case tea.KeyEsc:
 		m.closeOverlay()
@@ -286,6 +290,8 @@ func (m Model) renderOverlayMain(width, height int) string {
 		title = lipgloss.NewStyle().Background(colSky).Foreground(colBgPage).Bold(true).Width(innerWidth).
 			Render(truncate(fmt.Sprintf(" Search all accounts: %s▏", m.overlayQuery), innerWidth))
 		body = m.renderSearchResults(innerWidth, contentHeight)
+	case overlayLink:
+		title, body = m.renderLinkEditor(innerWidth, contentHeight)
 	case overlayChanges:
 		title = boldStyle.Render("Changes since previous scan") + dimStyle.Render(fmt.Sprintf("  %d", m.changeCount()))
 		body = m.renderListItems(innerWidth, contentHeight, "no changes: every account matches its previous scan (or has none yet)")
@@ -321,6 +327,12 @@ func (m Model) renderSearchResults(width, height int) string {
 		return dimStyle.Render(truncate(fmt.Sprintf("  nothing matches %q", m.overlayQuery), width))
 	}
 
+	return renderHits(hits, m.overlayCursor, width, height, nil)
+}
+
+// renderHits draws search results as a table. With marked set, rows are
+// checkable and it reports which ones are.
+func renderHits(hits []searchHit, cursor, width, height int, marked func(key string) bool) string {
 	cols := []col{{"ACCOUNT", 14}, {"TYPE", 22}, {"NAME", 0}, {"MATCHED", 22}}
 	fixed := 14 + 22 + 22 + len(cols)
 	cols[2].width = maxInt(8, width-fixed)
@@ -329,17 +341,25 @@ func (m Model) renderSearchResults(width, height int) string {
 	b.WriteString(renderRow(cols, []string{"ACCOUNT", "TYPE", "NAME", "MATCHED"}, boldStyle, false))
 	rows := height - 1
 	offset := 0
-	if m.overlayCursor >= rows {
-		offset = m.overlayCursor - rows + 1
+	if cursor >= rows {
+		offset = cursor - rows + 1
 	}
 	for i := offset; i < len(hits) && i < offset+rows; i++ {
 		h := hits[i]
+		name := h.r.Name
+		if marked != nil {
+			box := "[ ] "
+			if marked(h.r.Key()) {
+				box = "[x] "
+			}
+			name = box + name
+		}
 		style := textStyle
-		if i == m.overlayCursor {
+		if i == cursor {
 			style = lipgloss.NewStyle().Foreground(colText).Background(colBgCardHi).Bold(true)
 		}
 		b.WriteString("\n")
-		b.WriteString(renderRow(cols, []string{h.r.Account, h.r.Type, h.r.Name, h.field}, style, i == m.overlayCursor))
+		b.WriteString(renderRow(cols, []string{h.r.Account, h.r.Type, name, h.field}, style, i == cursor))
 	}
 	return b.String()
 }

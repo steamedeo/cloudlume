@@ -62,6 +62,16 @@ var migrations = []string{
 
 	// 3: why a resource is reachable from the internet, "" if it is not.
 	`ALTER TABLE resources ADD COLUMN exposure TEXT NOT NULL DEFAULT ''`,
+
+	// 4: relations added by the user. Ends are resource keys, not foreign
+	// keys: a link outlives scans that no longer include its resources.
+	`CREATE TABLE manual_links (
+		from_key   TEXT NOT NULL,
+		kind       TEXT NOT NULL,
+		to_key     TEXT NOT NULL,
+		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+		PRIMARY KEY (from_key, kind, to_key)
+	)`,
 }
 
 func (db *DB) migrate(ctx context.Context) error {

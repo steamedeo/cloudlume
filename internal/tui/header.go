@@ -90,12 +90,16 @@ func (m Model) renderFooter() string {
 	switch {
 	case m.overlay == overlaySearch:
 		legend = "type to search   ↑/↓ select   enter open   esc close"
+	case m.overlay == overlayLink && m.linkEditor.choosingKind():
+		legend = "↑/↓ select   enter save   tab flip direction   esc back"
+	case m.overlay == overlayLink:
+		legend = "type to search   ↑/↓ select   space mark several   enter continue   tab flip direction   esc cancel"
 	case m.overlay != overlayNone:
 		legend = "↑/↓ select   enter open   esc close"
 	case m.filtering:
 		legend = "type to filter   enter confirm   esc cancel"
 	case m.detailOpen && m.focus == focusTable && !m.onSettings():
-		legend = "↑/↓ relation   enter follow   esc back   pgup/pgdn scroll   f search   q quit"
+		legend = "↑/↓ relation   enter follow   a add relation   esc back   pgup/pgdn scroll   f search   q quit"
 	case m.onSettings() && m.focus == focusTable:
 		legend = "↑/↓ move   space toggle   enter save & rescan   esc discard   ← accounts   q quit"
 	case m.onSettings():

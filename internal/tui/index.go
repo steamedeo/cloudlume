@@ -40,7 +40,7 @@ func (m *Model) rebuildIndex() {
 		all = append(all, m.byAccount[name]...)
 	}
 	m.all = all
-	m.graph = model.BuildGraph(all)
+	m.graph = model.BuildGraph(all, m.manual...)
 
 	m.marks = map[string]string{}
 	for _, d := range m.diffs {

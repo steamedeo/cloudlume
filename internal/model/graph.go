@@ -15,6 +15,9 @@ type Link struct {
 	// points at something cloudlume did not scan (another account, a
 	// region not selected, a service not covered, or the public internet).
 	Resource *Resource
+	// Manual is the user-added edge behind this link, or nil for a
+	// relation found by scanning.
+	Manual *Edge
 }
 
 // Graph indexes a set of resources by every identifier other resources use
@@ -25,16 +28,32 @@ type Graph struct {
 	lookup map[string]string // normalized ARN/alias → resource key
 	out    map[string][]Link // resource key → links it points at
 	in     map[string][]Link // resource key → links pointing at it
+	seen   map[edgeID]bool
 }
 
-// BuildGraph indexes rs. The slice must not be modified while the graph
+// edgeID identifies an edge by its resolved ends, to drop repeats.
+type edgeID struct {
+	from, to string
+	kind     RelationKind
+}
+
+// linkEnd is one end of an edge while the graph is built.
+type linkEnd struct {
+	ref string    // as configured
+	key string    // resource key, or the normalized ref when not scanned
+	r   *Resource // nil when not scanned
+}
+
+// BuildGraph indexes rs and links them by the relations their configuration
+// holds plus the manual edges the user added. The slice must not be modified while the graph
 // is in use: links point into it.
-func BuildGraph(rs []Resource) *Graph {
+func BuildGraph(rs []Resource, manual ...Edge) *Graph {
 	g := &Graph{
 		byKey:  make(map[string]*Resource, len(rs)),
 		lookup: make(map[string]string, len(rs)*2),
 		out:    map[string][]Link{},
 		in:     map[string][]Link{},
+		seen:   map[edgeID]bool{},
 	}
 	for i := range rs {
 		r := &rs[i]
@@ -46,42 +65,26 @@ func BuildGraph(rs []Resource) *Graph {
 		}
 	}
 
-	type edgeID struct{ from, to, kind string }
-	seen := map[edgeID]bool{}
 	for i := range rs {
 		r := &rs[i]
-		holder := r.Key()
+		holder := linkEnd{ref: r.Key(), key: r.Key(), r: r}
 		for _, rel := range r.Relations {
-			other := g.Resolve(rel.Target)
-			otherKey := normalizeRef(rel.Target)
-			if other != nil {
-				otherKey = other.Key()
+			other := linkEnd{ref: rel.Target, key: normalizeRef(rel.Target), r: g.Resolve(rel.Target)}
+			if other.r != nil {
+				other.key = other.r.Key()
 			}
-			from, to := holder, otherKey
 			if rel.Incoming {
-				from, to = otherKey, holder
-			}
-			if from == to {
-				continue // self-references add nothing
-			}
-			id := edgeID{from, to, string(rel.Kind)}
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-
-			if rel.Incoming {
-				g.in[holder] = append(g.in[holder], Link{Kind: rel.Kind, Via: rel.Via, Ref: rel.Target, Resource: other})
-				if other != nil {
-					g.out[otherKey] = append(g.out[otherKey], Link{Kind: rel.Kind, Via: rel.Via, Ref: holder, Resource: r})
-				}
+				g.connect(other, holder, Link{Kind: rel.Kind, Via: rel.Via})
 			} else {
-				g.out[holder] = append(g.out[holder], Link{Kind: rel.Kind, Via: rel.Via, Ref: rel.Target, Resource: other})
-				if other != nil {
-					g.in[otherKey] = append(g.in[otherKey], Link{Kind: rel.Kind, Via: rel.Via, Ref: holder, Resource: r})
-				}
+				g.connect(holder, other, Link{Kind: rel.Kind, Via: rel.Via})
 			}
 		}
+	}
+	// Manual edges come last, so one that a scan also detects shows once,
+	// as detected.
+	for i := range manual {
+		e := manual[i]
+		g.connect(g.edgeEnd(e.From), g.edgeEnd(e.To), Link{Kind: e.Kind, Manual: &e})
 	}
 	for _, m := range []map[string][]Link{g.out, g.in} {
 		for k := range m {
@@ -89,6 +92,38 @@ func BuildGraph(rs []Resource) *Graph {
 		}
 	}
 	return g
+}
+
+// connect records an edge on each end that was scanned. l carries what
+// both directions share.
+func (g *Graph) connect(from, to linkEnd, l Link) {
+	if from.key == to.key {
+		return // self-references add nothing
+	}
+	id := edgeID{from.key, to.key, l.Kind}
+	if g.seen[id] {
+		return
+	}
+	g.seen[id] = true
+	if from.r != nil {
+		out := l
+		out.Ref, out.Resource = to.ref, to.r
+		g.out[from.key] = append(g.out[from.key], out)
+	}
+	if to.r != nil {
+		in := l
+		in.Ref, in.Resource = from.ref, from.r
+		g.in[to.key] = append(g.in[to.key], in)
+	}
+}
+
+// edgeEnd resolves one end of a manual edge, which is a resource key.
+func (g *Graph) edgeEnd(key string) linkEnd {
+	end := linkEnd{ref: key, key: key, r: g.byKey[key]}
+	if end.r == nil && strings.HasPrefix(key, "arn:") {
+		end.key = normalizeRef(key)
+	}
+	return end
 }
 
 func (g *Graph) index(ref, key string) {

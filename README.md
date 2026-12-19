@@ -15,7 +15,8 @@ No agents, no server-side component, no credentials of its own.
   view per resource: ARN, tags, and its relations to other resources.
 - Maps how resources connect (API → Lambda, queue → Lambda, DNS → load
   balancer → target group → instance, rule → target, ...) and lets you
-  follow those links from resource to resource.
+  follow those links from resource to resource. Links that configuration
+  does not show can be added by hand.
 - Lists what is reachable from the internet (public DNS names, CDNs,
   APIs, internet-facing load balancers, Lambda function URLs, public IPs,
   publicly accessible databases, public buckets, security groups open to
@@ -66,6 +67,20 @@ Links come from the resources' own configuration:
 | Most compute and data | in-network, secured-by | VPC/subnet, security group |
 | Security group | allows-from | security group |
 
+#### Manual relations
+
+Some links are not in any configuration cloudlume reads, such as a function
+reading a table. Add them from a resource's detail view:
+
+1. Press `a` and type to find the other resource. `Space` marks several.
+2. Press `Enter`, pick the relation (reads/writes, reads, writes, invokes,
+   related-to) and press `Enter` again.
+
+`Tab` flips the direction, to add what uses the resource instead. Manual
+relations show on both resources, marked "manual"; `d` removes the selected
+one. They are saved in the local database, never in AWS, and rescans keep
+them. If a scan later finds the same relation, it is shown once, as detected.
+
 ### Entry points
 
 Press `p` for the internet-facing entry points of the selected account
@@ -109,6 +124,8 @@ go build -o cloudlume ./cmd/cloudlume
 | `Enter` (detail view) | Follow the selected relation to that resource |
 | `Esc` (detail view) | Go back to the previous resource, or close the detail view |
 | `PgUp`/`PgDn` (detail view) | Scroll |
+| `a` (detail view) | Add a relation by hand |
+| `d` (detail view) | Remove the selected manual relation |
 | `/` | Fuzzy-filter resources in the current tab by name |
 | `f`/`Ctrl+F` | Search every account and category; `Enter` opens the result |
 | `c` | Show what changed since each account's previous scan |
@@ -142,13 +159,22 @@ added or removed. In the table, `+` marks a resource that is new since the
 previous scan and `~` one that changed. Counters that move with traffic
 (queue depth, item counts) do not count as changes.
 
-Delete the file to reset every setting and forget the saved scans.
+Delete the file to reset every setting and forget the saved scans and
+manual relations.
+
+#### Backups
+
+The first startup of each day copies the database to a `backups` folder next
+to it, and the 3 newest copies are kept. Set `backups` in the configuration file to keep
+more, or `0` to turn them off. To restore one, quit cloudlume, delete
+`cloudlume.db-wal` and `cloudlume.db-shm` if they exist, and copy the backup
+over `cloudlume.db`.
 
 ### Configuration file
 
 Optional. Copy [`cloudlume.example.yaml`](cloudlume.example.yaml) to
 `cloudlume.yaml` (working directory) or `~/.cloudlume.yaml` to override
-regions per profile or exclude profiles. A per-profile
+regions per profile, exclude profiles or change how many backups are kept. A per-profile
 `regions` entry there takes precedence over the regions picked in Settings.
 
 ## Architecture
@@ -174,10 +200,14 @@ regions per profile or exclude profiles. A per-profile
 - [`internal/settings`](internal/settings/settings.go) — the persisted,
   in-app-editable `Settings` and the storage-agnostic `Repository`
   interface for loading and saving them.
+- [`internal/links`](internal/links/links.go) — relations added by hand:
+  the kinds to choose from, validation, and the storage-agnostic
+  `Repository` interface. Using another database means implementing it and
+  changing one line in `cmd/cloudlume/main.go`.
 - [`internal/store`](internal/store/store.go) — the local SQLite database
   (pure-Go driver, no CGO): file location, versioned migrations
   (`migrations.go`) and one repository per domain (`settings.go`,
-  `snapshots.go`).
+  `snapshots.go`, `links.go`). `backup.go` copies the file at startup.
   New persisted data means appending a migration and adding a repository.
 - [`internal/tui`](internal/tui/app.go) — the Bubble Tea dashboard. It only
   talks to `model.Resource`/`model.Account`, so it never changes when a

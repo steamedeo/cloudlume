@@ -10,6 +10,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// DefaultBackups is how many database backups are kept unless configured.
+const DefaultBackups = 3
+
 // Config is cloudlume's own settings, loaded from cloudlume.yaml in the
 // current directory or ~/.cloudlume.yaml. Every field is optional; a
 // missing file just means "use provider defaults everywhere".
@@ -22,11 +25,15 @@ type Config struct {
 
 	// Exclude lists profile names to skip entirely during auto-discovery.
 	Exclude []string `yaml:"exclude"`
+
+	// Backups is how many copies of the local database to keep. One is
+	// made per day, at the first startup; 0 turns backups off.
+	Backups int `yaml:"backups"`
 }
 
 // Default returns the config used when no file is found.
 func Default() Config {
-	return Config{}
+	return Config{Backups: DefaultBackups}
 }
 
 // Load reads cloudlume.yaml from the working directory, falling back to

@@ -35,6 +35,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Before Open, so the copy predates any schema migration. Failing to
+	// back up is no reason to refuse to start.
+	if err := store.Backup(ctx, dbPath, cfg.Backups); err != nil {
+		fmt.Fprintf(os.Stderr, "cloudlume: %v\n", err)
+	}
 	db, err := store.Open(ctx, dbPath)
 	if err != nil {
 		return fmt.Errorf("open local database %s: %w", dbPath, err)
@@ -43,6 +48,12 @@ func run() error {
 
 	settingsRepo := db.Settings()
 	saved, err := settingsRepo.Load(ctx)
+	if err != nil {
+		return err
+	}
+
+	linksRepo := db.Links()
+	manualLinks, err := linksRepo.List(ctx)
 	if err != nil {
 		return err
 	}
@@ -67,6 +78,8 @@ func run() error {
 		SettingsRepo: settingsRepo,
 		Snapshots:    snapshots,
 		Cached:       cached,
+		LinksRepo:    linksRepo,
+		Links:        manualLinks,
 	})
 
 	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {

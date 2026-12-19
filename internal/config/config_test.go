@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestRegionsFor(t *testing.T) {
 	cfg := Config{
@@ -41,5 +44,25 @@ func TestIsExcluded(t *testing.T) {
 	}
 	if cfg.IsExcluded("work-prod") {
 		t.Fatal("did not expect work-prod to be excluded")
+	}
+}
+
+func TestBackupsDefaultAndOverride(t *testing.T) {
+	t.Chdir(t.TempDir())
+	write := func(s string) {
+		if err := os.WriteFile("cloudlume.yaml", []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for yaml, want := range map[string]int{
+		"exclude: [a]\n": DefaultBackups,
+		"backups: 10\n":  10,
+		"backups: 0\n":   0,
+	} {
+		write(yaml)
+		cfg, err := Load()
+		if err != nil || cfg.Backups != want {
+			t.Errorf("%q: Backups = %d, %v; want %d", yaml, cfg.Backups, err, want)
+		}
 	}
 }

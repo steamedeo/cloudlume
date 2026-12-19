@@ -13,3 +13,7 @@ regions:
 # Profiles to skip entirely during auto-discovery.
 exclude:
   - some-rarely-used-profile
+
+# How many backups of the local database to keep. One is made per
+# day, at the first startup, and the oldest is deleted. 0 turns backups off.
+backups: 3

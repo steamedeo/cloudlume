@@ -151,3 +151,33 @@ func TestPartialError(t *testing.T) {
 		t.Fatal("nil is not a partial error")
 	}
 }
+
+func TestGraphManualEdges(t *testing.T) {
+	noARN := Resource{Provider: "aws", Account: "prod", Region: "global", Type: "dns-record", ID: "A/x", Name: "x"}
+	rs := []Resource{
+		{ARN: "arn:aws:lambda:us-east-1:1:function:f", Name: "f", Relations: []Relation{{Kind: RelInvokes, Target: "arn:aws:lambda:us-east-1:1:function:g"}}},
+		{ARN: "arn:aws:lambda:us-east-1:1:function:g", Name: "g"},
+		noARN,
+	}
+	f, h := rs[0].ARN, rs[1].ARN
+	toRecord := Edge{From: f, Kind: RelUnclassified, To: noARN.Key()}
+	gone := Edge{From: "arn:aws:dynamodb:us-east-1:1:table/gone", Kind: RelReads, To: f}
+	g := BuildGraph(rs, Edge{From: f, Kind: RelInvokes, To: h}, toRecord, gone)
+
+	out := g.Outgoing(f)
+	if len(out) != 2 {
+		t.Fatalf("a manual edge that is also detected should show once, got %+v", out)
+	}
+	if out[0].Kind != RelInvokes || out[0].Manual != nil {
+		t.Errorf("the detected relation should win, got %+v", out[0])
+	}
+	if out[1].Manual == nil || *out[1].Manual != toRecord || out[1].Resource == nil {
+		t.Errorf("a target without an ARN should resolve by key, got %+v", out[1])
+	}
+	if in := g.Incoming(noARN.Key()); len(in) != 1 || in[0].Resource == nil || in[0].Resource.Name != "f" {
+		t.Errorf("the other end should list it too, got %+v", in)
+	}
+	if in := g.Incoming(f); len(in) != 1 || in[0].Resource != nil || in[0].Ref != gone.From {
+		t.Errorf("an end that is not scanned should stay listed by its key, got %+v", in)
+	}
+}
