@@ -110,26 +110,20 @@ func (m Model) detailLines(r model.Resource, links []detailLink, width int) []de
 			outN++
 		}
 	}
-	if outN > 0 {
-		section(fmt.Sprintf("Depends on (%d)", outN))
+	// Both headings always show, so every resource type reads the same.
+	relations := func(title string, n int, incoming bool) {
+		section(fmt.Sprintf("%s (%d)", title, n))
+		if n == 0 {
+			add(dimStyle.Render("none found"))
+		}
 		for i, l := range links {
-			if !l.incoming {
+			if l.incoming == incoming {
 				lines = append(lines, detailLine{text: renderLink(l, width), link: i})
 			}
 		}
 	}
-	if inN > 0 {
-		section(fmt.Sprintf("Used by (%d)", inN))
-		for i, l := range links {
-			if l.incoming {
-				lines = append(lines, detailLine{text: renderLink(l, width), link: i})
-			}
-		}
-	}
-	if outN+inN == 0 {
-		section("Relations")
-		add(dimStyle.Render("none found"))
-	}
+	relations("Depends on", outN, false)
+	relations("Used by", inN, true)
 	return lines
 }
 
