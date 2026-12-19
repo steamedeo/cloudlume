@@ -104,6 +104,8 @@ func (m Model) renderFooter() string {
 		legend = "type to search   ↑/↓ select   space mark several   enter continue   tab flip direction   esc cancel"
 	case m.overlay == overlayProblems:
 		legend = "↑/↓ select   enter open   r check again   e unread services   esc close"
+	case m.overlay == overlayLimit:
+		legend = "enter continue anyway   esc go back"
 	case m.overlay == overlayLogs:
 		legend = "↑/↓ select   pgup/pgdn scroll   t 1h/24h   r reload   esc back"
 	case m.overlay != overlayNone:
@@ -115,20 +117,23 @@ func (m Model) renderFooter() string {
 	case m.onLinksTab() && m.focus == focusTable && !m.onSettings():
 		legend = "↑/↓ select   enter open   d remove relation   / filter   ←/→ panel   tab/0-9 category   r refresh   q quit"
 	case m.onSettings() && m.focus == focusTable:
-		legend = "↑/↓ move   space toggle   enter save   esc discard   ← accounts   q quit"
+		legend = "↑/↓ move   space toggle   0-9 edit limit   enter save   esc discard   ← accounts   q quit"
 	case m.onSettings():
 		legend = "↑/↓ select   enter/→ open settings   r refresh   q quit"
 	}
-	left := footerDimStyle.Render(truncate(legend, m.width))
-	right := footerDimStyle.Render(fmt.Sprintf("cloudlume %s", appVersion))
-
-	leftW := lipgloss.Width(left)
-	rightW := lipgloss.Width(right)
-	// Same overflow guard as the header: drop the version tag rather than
-	// let the line exceed the terminal width and get soft-wrapped.
-	if leftW+1+rightW > m.width {
-		return padLine(left, m.width, colBgPage)
+	// An overlong line would be soft-wrapped and break the layout. When
+	// space runs out the version goes first, then the end of the legend,
+	// and the API counter only on very narrow terminals.
+	right := m.usageCounter()
+	if withVersion := right + footerDimStyle.Render("   cloudlume "+appVersion); lipgloss.Width(legend)+2+lipgloss.Width(withVersion) <= m.width {
+		right = withVersion
 	}
+	rightW := lipgloss.Width(right)
+	if rightW > m.width/2 {
+		return padLine(footerDimStyle.Render(truncate(legend, m.width)), m.width, colBgPage)
+	}
+	left := footerDimStyle.Render(truncate(legend, m.width-rightW-2))
+	leftW := lipgloss.Width(left)
 	gap := m.width - leftW - rightW
 	line := left + lipgloss.NewStyle().Background(colBgPage).Render(strings.Repeat(" ", gap)) + right
 	return padLine(line, m.width, colBgPage)

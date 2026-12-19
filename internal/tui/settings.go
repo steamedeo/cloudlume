@@ -23,7 +23,11 @@ type settingsPage struct {
 	draft    map[string]bool // region code -> selected
 	hidden   map[string]bool // account name -> hidden; may name ones not discovered
 
-	cursor int // index over accounts, then regions
+	// limits are the daily ones on API calls and paid metrics; 0 is none.
+	limits [2]int
+	typing bool // digits extend the limit at the cursor instead of replacing it
+
+	cursor int // index over accounts, then limits, then regions
 	saving bool
 
 	notice     string // last save outcome, shown on the status line
@@ -65,6 +69,7 @@ func (p *settingsPage) reset(saved settings.Settings) {
 	for _, code := range saved.Regions {
 		p.draft[code] = true
 	}
+	p.limits, p.typing = [2]int{saved.DailyCalls, saved.DailyMetrics}, false
 	p.hidden = make(map[string]bool, len(saved.HiddenAccounts))
 	for _, name := range saved.HiddenAccounts {
 		p.hidden[name] = true
@@ -85,7 +90,10 @@ func (p settingsPage) draftSettings() settings.Settings {
 			hidden = append(hidden, name)
 		}
 	}
-	return settings.Settings{Regions: codes, HiddenAccounts: hidden}.Normalized()
+	return settings.Settings{
+		Regions: codes, HiddenAccounts: hidden,
+		DailyCalls: p.limits[0], DailyMetrics: p.limits[1],
+	}.Normalized()
 }
 
 func (p settingsPage) dirty(saved settings.Settings) bool {
@@ -94,14 +102,46 @@ func (p settingsPage) dirty(saved settings.Settings) bool {
 
 func (p *settingsPage) moveCursor(delta int) {
 	p.cursor += delta
-	p.cursor = clampInt(p.cursor, 0, maxInt(0, len(p.accounts)+len(p.regions)-1))
+	p.cursor = clampInt(p.cursor, 0, len(p.accounts)+len(p.limits)+len(p.regions)-1)
+	p.typing = false
+}
+
+// limitAtCursor is the limit being edited, or nil on any other row.
+func (p *settingsPage) limitAtCursor() *int {
+	if i := p.cursor - len(p.accounts); i >= 0 && i < len(p.limits) {
+		return &p.limits[i]
+	}
+	return nil
+}
+
+// editLimit types a digit into the limit at the cursor, or erases one. It
+// reports whether the key was used.
+func (p *settingsPage) editLimit(key string) bool {
+	limit := p.limitAtCursor()
+	if limit == nil || (key != "backspace" && (len(key) != 1 || key[0] < '0' || key[0] > '9')) {
+		return false
+	}
+	if p.saving {
+		return true
+	}
+	switch {
+	case key == "backspace":
+		*limit /= 10
+	case !p.typing:
+		*limit = int(key[0] - '0')
+	case *limit < 100_000_000:
+		*limit = *limit*10 + int(key[0]-'0')
+	}
+	p.typing = true
+	p.notice, p.noticeKind = "", noticeNone
+	return true
 }
 
 func (p *settingsPage) toggle() {
 	if p.cursor < len(p.accounts) {
 		name := p.accounts[p.cursor].Name
 		p.hidden[name] = !p.hidden[name]
-	} else if i := p.cursor - len(p.accounts); i < len(p.regions) {
+	} else if i := p.cursor - len(p.accounts) - len(p.limits); i >= 0 && i < len(p.regions) {
 		code := p.regions[i].Code
 		p.draft[code] = !p.draft[code]
 	}
@@ -124,6 +164,9 @@ func (p settingsPage) shownCount() int {
 // fall through to the global bindings.
 func (m Model) handleSettingsKey(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 	p := &m.settingsPage
+	if p.editLimit(msg.String()) {
+		return m, nil, true
+	}
 	switch msg.String() {
 	case "up", "k":
 		p.moveCursor(-1)
@@ -237,11 +280,31 @@ func (m Model) renderSettingsBody(width, height int) string {
 			row(i, !p.hidden[a.Name], a.Name, note, color)
 		}
 	}
+	used := m.usage.Today()
+	section("API usage", "When a daily limit is reached, cloudlume asks before making more calls.", usageBreakdown(used))
+	for i, l := range []struct {
+		name, note string
+		used       int
+	}{
+		{"API calls per day", thousands(used.Calls) + " today", used.Calls},
+		{"Paid metrics per day", thousands(used.Metrics) + " today · " + metricCost(used.Metrics), used.Metrics},
+	} {
+		index := len(p.accounts) + i
+		if index == p.cursor {
+			cursorLine = len(lines)
+		}
+		color := usageColor(l.used, p.limits[i])
+		lines = append(lines, limitRow(width, m.focus == focusTable && index == p.cursor, p.limits[i], l.name, l.note, color))
+	}
+	if used.Err != nil {
+		lines = append(lines, lipgloss.NewStyle().Foreground(colRed).Background(colBgCard).
+			Render(truncate("usage not saved: "+used.Err.Error(), width)))
+	}
 	section("Regions to scan",
 		"Resources are scanned only in the selected regions, for every account.",
 		"A per-profile regions override in cloudlume.yaml still takes precedence.")
 	for i, r := range p.regions {
-		row(len(p.accounts)+i, p.draft[r.Code], r.Code, r.Name, colDim)
+		row(len(p.accounts)+len(p.limits)+i, p.draft[r.Code], r.Code, r.Name, colDim)
 	}
 	if len(p.regions) == 0 {
 		lines = append(lines, dimStyle.Render("  no region-scoped providers registered"))
@@ -252,6 +315,32 @@ func (m Model) renderSettingsBody(width, height int) string {
 	offset := maxInt(0, cursorLine-listHeight+1)
 	lines = lines[offset:minInt(len(lines), offset+listHeight)]
 	return strings.Join(append(lines, "", m.renderSettingsStatus(width)), "\n")
+}
+
+// limitRow renders "name [ 20,000]  note", highlighted at the cursor.
+func limitRow(width int, atCursor bool, limit int, name, note string, noteColor lipgloss.Color) string {
+	bg, boxColor := colBgCard, colDim
+	if atCursor {
+		bg, boxColor = colBgCardHi, colSky
+	}
+	base := lipgloss.NewStyle().Background(bg)
+	value := "no limit"
+	if limit > 0 {
+		value = thousands(limit)
+	}
+	plain := fmt.Sprintf("%-22s", name)
+	box := fmt.Sprintf("[%11s]", value)
+	if lipgloss.Width(plain+box) > width {
+		return padLine(base.Foreground(colText).Render(truncate(plain+box, width)), width, bg)
+	}
+	noteWidth := width - lipgloss.Width(plain+box) - 2
+	line := base.Foreground(colText).Bold(atCursor).Render(plain) +
+		base.Foreground(boxColor).Render("[") + base.Foreground(colText).Render(fmt.Sprintf("%11s", value)) +
+		base.Foreground(boxColor).Render("]")
+	if noteWidth > 0 {
+		line += base.Render("  ") + base.Foreground(noteColor).Render(truncate(note, noteWidth))
+	}
+	return padLine(line, width, bg)
 }
 
 // checkboxRow renders "[x] name  note", highlighted at the cursor.
@@ -293,6 +382,8 @@ func (m Model) renderSettingsStatus(width int) string {
 			Render(truncate("unsaved changes · enter to save · esc to discard", width))
 	case p.notice != "":
 		return dimStyle.Render(truncate(p.notice, width))
+	case p.limitAtCursor() != nil:
+		return dimStyle.Render(truncate("type a number, 0 for no limit · enter to save", width))
 	default:
 		return dimStyle.Render(truncate("space to toggle · enter to save", width))
 	}

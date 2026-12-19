@@ -47,7 +47,7 @@ func (p *Provider) Diagnose(ctx context.Context, account model.Account, resource
 		if len(byRegion[region]) == 0 {
 			continue // not enabled, or nothing there to check
 		}
-		cfg, err := loadConfig(ctx, account.Name, region)
+		cfg, err := p.loadConfig(ctx, account.Name, region)
 		if err != nil {
 			d.Failures = append(d.Failures, region+": "+errSummary(err))
 			continue

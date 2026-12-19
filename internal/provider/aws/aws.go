@@ -13,9 +13,11 @@ import (
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/smithy-go/middleware"
 
 	"github.com/steamedeo/cloudlume/internal/config"
 	"github.com/steamedeo/cloudlume/internal/model"
+	"github.com/steamedeo/cloudlume/internal/provider"
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
@@ -27,6 +29,7 @@ type Provider struct {
 
 	mu              sync.RWMutex
 	selectedRegions []string
+	recorder        provider.CallRecorder // may be nil
 }
 
 // New constructs an AWS provider using the given cloudlume settings for
@@ -97,13 +100,20 @@ func (p *Provider) Scope(account model.Account) string {
 //
 // Retries are adaptive: on throttling the client slows itself down and
 // retries, instead of failing the service after three quick attempts.
-func loadConfig(ctx context.Context, profile, region string) (awssdk.Config, error) {
-	return awsconfig.LoadDefaultConfig(ctx,
+func (p *Provider) loadConfig(ctx context.Context, profile, region string) (awssdk.Config, error) {
+	opts := []func(*awsconfig.LoadOptions) error{
 		awsconfig.WithSharedConfigProfile(profile),
 		awsconfig.WithRegion(region),
 		awsconfig.WithRetryMode(awssdk.RetryModeAdaptive),
 		awsconfig.WithRetryMaxAttempts(8),
-	)
+	}
+	p.mu.RLock()
+	rec := p.recorder
+	p.mu.RUnlock()
+	if rec != nil {
+		opts = append(opts, awsconfig.WithAPIOptions([]func(*middleware.Stack) error{countCalls(rec, profile)}))
+	}
+	return awsconfig.LoadDefaultConfig(ctx, opts...)
 }
 
 // homeRegion is where identity, region and global-service calls go: a
@@ -125,7 +135,7 @@ func homeRegion(regions []string) string {
 func (p *Provider) FetchResources(ctx context.Context, account model.Account) ([]model.Resource, error) {
 	regions := p.regionsFor(account.Name)
 
-	baseCfg, err := loadConfig(ctx, account.Name, homeRegion(regions))
+	baseCfg, err := p.loadConfig(ctx, account.Name, homeRegion(regions))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", account.Name, err)
 	}
@@ -158,7 +168,7 @@ func (p *Provider) FetchResources(ctx context.Context, account model.Account) ([
 	var tagScopes []scope
 	tagRegions := map[string]bool{}
 	for _, region := range regions {
-		cfg, err := loadConfig(ctx, account.Name, region)
+		cfg, err := p.loadConfig(ctx, account.Name, region)
 		if err != nil {
 			return nil, fmt.Errorf("%s/%s: %w", account.Name, region, err)
 		}

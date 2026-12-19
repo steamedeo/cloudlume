@@ -161,6 +161,9 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.overlay == overlayLogs {
 		return m.handleLogsKey(msg)
 	}
+	if m.overlay == overlayLimit {
+		return m.handleLimitKey(msg)
+	}
 	switch msg.Type {
 	case tea.KeyEsc:
 		m.closeOverlay()
@@ -313,6 +316,8 @@ func (m Model) renderOverlayMain(width, height int) string {
 		title = lipgloss.NewStyle().Background(colSky).Foreground(colBgPage).Bold(true).Width(innerWidth).
 			Render(truncate(fmt.Sprintf(" Search all accounts: %s▏", m.overlayQuery), innerWidth))
 		body = m.renderSearchResults(innerWidth, contentHeight)
+	case overlayLimit:
+		title, body = m.renderLimitPrompt(innerWidth)
 	case overlayLogs:
 		title, body = m.logsTitle(innerWidth), m.renderLogs(innerWidth, contentHeight)
 	case overlayProblems:

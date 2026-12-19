@@ -70,18 +70,41 @@ func (m *Model) openProblems() tea.Cmd {
 }
 
 func (m *Model) startDiagnosis(force bool) tea.Cmd {
-	budget := provider.NewBudget(metricsPerCheck)
-	var cmds []tea.Cmd
+	defer m.refreshProblems()
+	var accounts []model.Account
 	for _, a := range m.problemAccounts() {
 		d := m.diagnoses[a.Name]
-		diagnoser := provider.DiagnoserFor(m.providers, a.Provider)
-		if diagnoser == nil || d.running || len(m.byAccount[a.Name]) == 0 || (!force && d.fresh(time.Now())) {
+		if provider.DiagnoserFor(m.providers, a.Provider) == nil || d.running ||
+			len(m.byAccount[a.Name]) == 0 || (!force && d.fresh(time.Now())) {
 			continue
 		}
+		accounts = append(accounts, a)
+	}
+	if len(accounts) == 0 {
+		return nil
+	}
+	return m.guard(true, func(m *Model, overLimit bool) tea.Cmd { return m.diagnose(accounts, overLimit) })
+}
+
+// diagnose checks accounts, reading no more metrics than the daily limit
+// has left unless the user chose to go over it.
+func (m *Model) diagnose(accounts []model.Account, overLimit bool) tea.Cmd {
+	metrics := metricsPerCheck
+	if limit := m.settings.DailyMetrics; limit > 0 && !overLimit {
+		metrics = clampInt(limit-m.usage.Today().Metrics, 0, metricsPerCheck)
+	}
+	budget := provider.NewBudget(metrics)
+	var cmds []tea.Cmd
+	for _, a := range accounts {
+		d := m.diagnoses[a.Name]
+		if d.running {
+			continue
+		}
+		diagnoser := provider.DiagnoserFor(m.providers, a.Provider)
 		m.diagnosisGen++
 		d.running, d.gen = true, m.diagnosisGen
 		m.diagnoses[a.Name] = d
-		cmds = append(cmds, diagnoseCmd(diagnoser, a, m.byAccount[a.Name], budget, d.gen))
+		cmds = append(cmds, m.metered(diagnoseCmd(diagnoser, a, m.byAccount[a.Name], budget, d.gen)))
 	}
 	m.refreshProblems()
 	return tea.Batch(cmds...)
@@ -106,7 +129,7 @@ func (m Model) accountProblems(account string) []model.Problem {
 // cursor stays on its row if the user moved it, and otherwise on the first
 // problem, so that worse ones arriving late are not missed.
 func (m *Model) refreshProblems() {
-	if m.overlay != overlayProblems {
+	if m.openView() != overlayProblems {
 		return
 	}
 	moved := m.overlayCursor != firstRow(m.overlayItems)

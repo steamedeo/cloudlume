@@ -43,7 +43,7 @@ func defaultLogGroup(function string) string { return "/aws/lambda/" + function 
 func (p *Provider) HasLogs(r model.Resource) bool { return r.Type == "lambda-function" }
 
 func (p *Provider) ErrorLogs(ctx context.Context, account model.Account, r model.Resource, window time.Duration) (model.LogReport, error) {
-	cfg, err := loadConfig(ctx, account.Name, r.Region)
+	cfg, err := p.loadConfig(ctx, account.Name, r.Region)
 	if err != nil {
 		return model.LogReport{}, errors.New(errSummary(err))
 	}

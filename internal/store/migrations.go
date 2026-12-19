@@ -72,6 +72,17 @@ var migrations = []string{
 		created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
 		PRIMARY KEY (from_key, kind, to_key)
 	)`,
+
+	// 5: API calls made per local day, account and service.
+	`CREATE TABLE api_usage (
+		day      TEXT NOT NULL,
+		provider TEXT NOT NULL,
+		account  TEXT NOT NULL,
+		service  TEXT NOT NULL,
+		calls    INTEGER NOT NULL,
+		metrics  INTEGER NOT NULL, -- billable metrics requested
+		PRIMARY KEY (day, provider, account, service)
+	)`,
 }
 
 func (db *DB) migrate(ctx context.Context) error {

@@ -14,6 +14,7 @@ import (
 	"github.com/steamedeo/cloudlume/internal/provider/aws"
 	"github.com/steamedeo/cloudlume/internal/store"
 	"github.com/steamedeo/cloudlume/internal/tui"
+	"github.com/steamedeo/cloudlume/internal/usage"
 )
 
 func main() {
@@ -72,7 +73,15 @@ func run() error {
 	// Scope providers to the saved regions before the first scan starts.
 	provider.ApplyRegions(providers, saved.Regions)
 
+	meter := usage.NewMeter(db.Usage())
+	// Starts the count from what was already used today.
+	if err := meter.Flush(ctx); err != nil {
+		fmt.Fprintf(os.Stderr, "cloudlume: %v\n", err)
+	}
+	provider.ApplyRecorder(providers, meter)
+
 	m := tui.New(tui.Options{
+		Usage:        meter,
 		Providers:    providers,
 		Settings:     saved,
 		SettingsRepo: settingsRepo,
@@ -82,8 +91,10 @@ func run() error {
 		Links:        manualLinks,
 	})
 
-	if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
-		return err
+	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	// A scan cut short by quitting has not saved its calls yet.
+	if ferr := meter.Flush(ctx); ferr != nil {
+		fmt.Fprintf(os.Stderr, "cloudlume: %v\n", ferr)
 	}
-	return nil
+	return err
 }

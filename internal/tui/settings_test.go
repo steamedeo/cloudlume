@@ -117,8 +117,8 @@ func TestSettingsSaveAppliesRegionsAndRescans(t *testing.T) {
 	m, fp, repo := newSettingsTestModel(t)
 	m, _ = press(t, m, "down", "down", "enter")
 
-	// Cursor starts on us-east-1 (selected); select eu-west-1 too.
-	m, _ = press(t, m, "down", "space")
+	// Past the two limits and us-east-1 (selected); select eu-west-1 too.
+	m, _ = press(t, m, "down", "down", "down", "space")
 	if !m.settingsPage.dirty(m.settings) {
 		t.Fatal("toggling a region should leave unsaved changes")
 	}
@@ -158,7 +158,7 @@ func TestSettingsRejectsEmptySelection(t *testing.T) {
 	m, _, repo := newSettingsTestModel(t)
 	m, _ = press(t, m, "down", "down", "enter")
 
-	m, _ = press(t, m, "space") // deselect us-east-1, the only region
+	m, _ = press(t, m, "down", "down", "space") // deselect us-east-1, the only region
 	m, cmd := press(t, m, "enter")
 	if cmd != nil || repo.saves != 0 {
 		t.Fatal("saving with no regions selected must be refused")
@@ -172,7 +172,11 @@ func TestSettingsEscDiscardsDraft(t *testing.T) {
 	m, _, _ := newSettingsTestModel(t)
 	m, _ = press(t, m, "down", "down", "enter")
 
-	m, _ = press(t, m, "down", "space", "esc")
+	m, _ = press(t, m, "5", "down", "down", "down", "space")
+	if !m.settingsPage.dirty(m.settings) {
+		t.Fatal("expected unsaved changes")
+	}
+	m, _ = press(t, m, "esc")
 	if m.settingsPage.dirty(m.settings) {
 		t.Fatal("esc should discard unsaved changes")
 	}
@@ -308,7 +312,7 @@ func TestSettingsShowsCursorRowInShortTerminal(t *testing.T) {
 	if !strings.Contains(plainView(m), "[x] dead") {
 		t.Fatalf("the first account should be visible:\n%s", plainView(m))
 	}
-	m, _ = press(t, m, "down", "down", "down", "down") // the last region
+	m, _ = press(t, m, "down", "down", "down", "down", "down", "down") // the last region
 	if !strings.Contains(plainView(m), "ap-southeast-2") {
 		t.Fatalf("the list should scroll to the cursor:\n%s", plainView(m))
 	}

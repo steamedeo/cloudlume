@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
@@ -14,6 +15,8 @@ import (
 const (
 	keyRegions        = "scan.regions"
 	keyHiddenAccounts = "accounts.hidden"
+	keyDailyCalls     = "limits.daily_calls"
+	keyDailyMetrics   = "limits.daily_metrics"
 )
 
 // SettingsRepo persists settings.Settings in the settings table. It
@@ -90,7 +93,12 @@ func encodeSettings(s settings.Settings) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode %s: %w", keyHiddenAccounts, err)
 	}
-	return map[string]string{keyRegions: string(regions), keyHiddenAccounts: string(hidden)}, nil
+	return map[string]string{
+		keyRegions:        string(regions),
+		keyHiddenAccounts: string(hidden),
+		keyDailyCalls:     strconv.Itoa(s.DailyCalls),
+		keyDailyMetrics:   strconv.Itoa(s.DailyMetrics),
+	}, nil
 }
 
 // decodeSetting applies one stored key/value onto s. Unknown keys are
@@ -108,6 +116,16 @@ func decodeSetting(s *settings.Settings, key, value string) error {
 	case keyHiddenAccounts:
 		if err := json.Unmarshal([]byte(value), &s.HiddenAccounts); err != nil {
 			return fmt.Errorf("decode %s: %w", keyHiddenAccounts, err)
+		}
+	case keyDailyCalls, keyDailyMetrics:
+		n, err := strconv.Atoi(value)
+		if err != nil {
+			return fmt.Errorf("decode %s: %w", key, err)
+		}
+		if key == keyDailyCalls {
+			s.DailyCalls = n
+		} else {
+			s.DailyMetrics = n
 		}
 	}
 	return nil

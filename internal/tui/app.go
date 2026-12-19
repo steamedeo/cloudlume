@@ -14,9 +14,10 @@ import (
 	"github.com/steamedeo/cloudlume/internal/model"
 	"github.com/steamedeo/cloudlume/internal/provider"
 	"github.com/steamedeo/cloudlume/internal/settings"
+	"github.com/steamedeo/cloudlume/internal/usage"
 )
 
-const appVersion = "v0.7.0"
+const appVersion = "v0.8.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -44,6 +45,7 @@ const (
 	overlayEntryPoints             // what can be reached from the internet
 	overlayProblems                // what is wrong right now (see problems.go)
 	overlayLogs                    // one resource's recent errors (see logs.go)
+	overlayLimit                   // asks before going over a daily limit (see usage.go)
 	overlayLink                    // adding manual relations (see linkeditor.go)
 )
 
@@ -117,8 +119,11 @@ type Model struct {
 	linkEditor    linkEditor // state of overlayLink
 	notice        notice     // outcome of the last relation change
 	linksReturn   linksReturn
-	logs          logsView // state of overlayLogs
-	logsGen       int      // which log read is current
+	logs          logsView       // state of overlayLogs
+	logsGen       int            // which log read is current
+	blocked       *blockedAction // what overlayLimit is asking about
+
+	usage *usage.Meter // counts the API calls the providers make
 
 	filtering   bool   // currently typing into the fuzzy-filter input
 	filterQuery string // active fuzzy-filter query for the current tab
@@ -158,6 +163,9 @@ type Options struct {
 	LinksRepo links.Repository
 	// Links are the manual relations already saved in LinksRepo.
 	Links []model.Edge
+	// Usage counts the API calls the providers make. If nil, the counter
+	// stays at zero and no limit is ever reached.
+	Usage *usage.Meter
 }
 
 // New builds the initial model. Providers should already be configured
@@ -183,6 +191,10 @@ func New(opts Options) Model {
 		diagnoses:    map[string]diagnosis{},
 		linksRepo:    opts.LinksRepo,
 		manual:       opts.Links,
+		usage:        opts.Usage,
+	}
+	if m.usage == nil {
+		m.usage = usage.NewMeter(nil)
 	}
 	for _, snap := range opts.Cached {
 		m.pending[snap.Account] = snap
@@ -282,7 +294,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loadDone = true
 		}
 		m.applyCached()
-		cmd := m.startFetchAll()
+		cmd := m.scan(m.accounts)
+		if m.blocked != nil {
+			m.loadDone = true // there is no scan to wait for
+		}
 		return m, cmd
 
 	case resourcesMsg:
@@ -386,7 +401,10 @@ func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
 		if n := len(added); n > 0 {
 			p.notice = fmt.Sprintf("saved · scanning %d %s", n, plural(n, "account", "accounts"))
 		}
-		cmd := m.startFetch(added)
+		cmd := m.scan(added)
+		if m.blocked != nil {
+			p.notice = "saved"
+		}
 		return m, cmd
 	}
 
@@ -395,7 +413,10 @@ func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
 	p.notice = fmt.Sprintf("saved · rescanning %d %s", n, plural(n, "region", "regions"))
 	m.scanGen++
 	m.diagnoses = map[string]diagnosis{} // they covered the old regions
-	cmd := m.startFetch(m.accounts)
+	cmd := m.scan(m.accounts)
+	if m.blocked != nil {
+		p.notice = "saved · press r to rescan"
+	}
 	return m, cmd
 }
 
@@ -470,7 +491,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "o":
 			if r := m.selectedResource(); r != nil && provider.LogReaderFor(m.providers, *r) != nil {
-				cmd := m.openLogs(*r)
+				cmd := m.guard(false, func(m *Model, _ bool) tea.Cmd { return m.openLogs(*r) })
 				return m, cmd
 			}
 			return m, nil
@@ -591,8 +612,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.filtering = true
 		}
 	case "r":
-		// startFetchAll mutates m, so it must run before m is returned.
-		cmd := m.startFetchAll()
+		// scan mutates m, so it must run before m is returned.
+		cmd := m.scan(m.accounts)
 		return m, cmd
 	}
 	return m, nil

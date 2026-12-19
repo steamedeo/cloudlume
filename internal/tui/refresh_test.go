@@ -57,7 +57,7 @@ func TestStaleResultDoesNotClearNewerFetch(t *testing.T) {
 	m, _, _ := newSettingsTestModel(t)
 	m, _ = press(t, m, "r") // gen 0 in flight
 	m.scanGen++             // scope changed (settings save)
-	cmd := m.startFetchAll()
+	cmd := m.scan(m.accounts)
 	if cmd == nil {
 		t.Fatal("a scope change must refetch even though an old fetch is in flight")
 	}

@@ -61,16 +61,16 @@ func (m *Model) loadLogs() tea.Cmd {
 
 	gen, window := m.logsGen, logWindows[m.logs.window].span
 	account := model.Account{Provider: r.Provider, Name: r.Account, ID: r.AccountID}
-	return func() tea.Msg {
+	return m.metered(func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), logsTimeout)
 		defer cancel()
 		report, err := reader.ErrorLogs(ctx, account, r, window)
 		return logsMsg{gen: gen, report: report, err: err}
-	}
+	})
 }
 
 func (m *Model) applyLogs(msg logsMsg) {
-	if m.overlay != overlayLogs || msg.gen != m.logsGen {
+	if m.openView() != overlayLogs || msg.gen != m.logsGen {
 		return
 	}
 	m.logs.loading, m.logs.report, m.logs.err = false, msg.report, msg.err
@@ -96,12 +96,14 @@ func (m Model) handleLogsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.logs.scroll = maxInt(0, m.logs.scroll-10)
 	case "r":
 		if !m.logs.loading {
-			cmd := m.loadLogs()
+			cmd := m.guard(false, func(m *Model, _ bool) tea.Cmd { return m.loadLogs() })
 			return m, cmd
 		}
 	case "t":
-		m.logs.window = (m.logs.window + 1) % len(logWindows)
-		cmd := m.loadLogs()
+		cmd := m.guard(false, func(m *Model, _ bool) tea.Cmd {
+			m.logs.window = (m.logs.window + 1) % len(logWindows)
+			return m.loadLogs()
+		})
 		return m, cmd
 	}
 	return m, nil

@@ -30,11 +30,27 @@ type Settings struct {
 	// are stored rather than shown ones, so a new profile shows up without
 	// having to be selected.
 	HiddenAccounts []string
+
+	// DailyCalls and DailyMetrics are how many API calls and billable
+	// metrics may be used per day before cloudlume asks. 0 is no limit.
+	DailyCalls   int
+	DailyMetrics int
 }
+
+const (
+	// DefaultDailyCalls is about 40 scans of four mid-sized accounts.
+	DefaultDailyCalls = 20_000
+	// DefaultDailyMetrics costs about $0.05.
+	DefaultDailyMetrics = 5_000
+)
 
 // Default returns the settings used on first run, before anything is saved.
 func Default() Settings {
-	return Settings{Regions: []string{DefaultRegion}}
+	return Settings{
+		Regions:      []string{DefaultRegion},
+		DailyCalls:   DefaultDailyCalls,
+		DailyMetrics: DefaultDailyMetrics,
+	}
 }
 
 // Normalized returns a copy with every list de-duplicated and sorted, so
@@ -42,6 +58,8 @@ func Default() Settings {
 func (s Settings) Normalized() Settings {
 	s.Regions = normalized(s.Regions)
 	s.HiddenAccounts = normalized(s.HiddenAccounts)
+	s.DailyCalls = max(s.DailyCalls, 0)
+	s.DailyMetrics = max(s.DailyMetrics, 0)
 	return s
 }
 
@@ -70,7 +88,8 @@ func (s Settings) Validate() error {
 // Equal reports whether two settings hold the same values.
 func (s Settings) Equal(o Settings) bool {
 	a, b := s.Normalized(), o.Normalized()
-	return slices.Equal(a.Regions, b.Regions) && slices.Equal(a.HiddenAccounts, b.HiddenAccounts)
+	return slices.Equal(a.Regions, b.Regions) && slices.Equal(a.HiddenAccounts, b.HiddenAccounts) &&
+		a.DailyCalls == b.DailyCalls && a.DailyMetrics == b.DailyMetrics
 }
 
 // Repository loads and saves Settings. Load returns Default() values for

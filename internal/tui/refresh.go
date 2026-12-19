@@ -37,16 +37,23 @@ func (m Model) spinnerFrame() string {
 	return spinnerFrames[m.spinnerIndex%len(spinnerFrames)]
 }
 
-// startFetchAll starts a fetch for every account that doesn't already have
-// one in flight under the current scan generation. Skipping those keeps
-// `r` mashing from stacking duplicate API calls. Fetches from an older
-// generation (a settings change) don't count: their results will be
-// dropped, so those accounts are fetched again.
-func (m *Model) startFetchAll() tea.Cmd {
-	return m.startFetch(m.accounts)
+// scan fetches accounts, asking first if the daily limit is used up.
+func (m *Model) scan(accounts []model.Account) tea.Cmd {
+	if len(accounts) == 0 {
+		return nil
+	}
+	cmd := m.guard(false, func(m *Model, _ bool) tea.Cmd { return m.startFetch(accounts) })
+	if m.blocked != nil {
+		m.markNotScanned()
+	}
+	return cmd
 }
 
-// startFetch is startFetchAll for some of the accounts.
+// startFetch starts a fetch for every one of accounts that doesn't already
+// have one in flight under the current scan generation. Skipping those
+// keeps `r` mashing from stacking duplicate API calls. Fetches from an
+// older generation (a settings change) don't count: their results will be
+// dropped, so those accounts are fetched again.
 func (m *Model) startFetch(accounts []model.Account) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, a := range accounts {
@@ -54,7 +61,7 @@ func (m *Model) startFetch(accounts []model.Account) tea.Cmd {
 			continue
 		}
 		m.inFlight[a.Name] = m.scanGen
-		cmds = append(cmds, fetchAccountCmd(m.providers, m.snapshots, a, m.scanGen))
+		cmds = append(cmds, m.metered(fetchAccountCmd(m.providers, m.snapshots, a, m.scanGen)))
 	}
 	if len(cmds) == 0 {
 		return nil

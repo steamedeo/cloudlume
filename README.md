@@ -104,6 +104,19 @@ listed under "Not checked".
 The profile needs `cloudwatch:DescribeAlarms`, `cloudwatch:ListMetrics` and
 `cloudwatch:GetMetricData` (all in `ReadOnlyAccess`).
 
+### API usage
+
+The footer counts the API calls cloudlume made today, retries included, over
+every account and every restart. It turns amber at 80% of the daily limit.
+Once the limit is reached, scans, problem checks and log searches ask before
+they start. A scan already running always finishes, so it can end slightly
+over.
+
+Settings has a limit for calls (20,000) and one for paid CloudWatch metrics
+(5,000, about $0.05), and shows which accounts and services make the most
+calls. Set a limit to 0 to remove it. Calls other tools make are not counted,
+and the cost is an estimate, not your bill.
+
 ### Error logs
 
 Press `o` on a Lambda function's page to read the errors it logged in the last
@@ -171,6 +184,7 @@ go build -o cloudlume ./cmd/cloudlume
 | `Tab`/`Shift+Tab`, `1`-`9` | Switch resource category |
 | `0` | List the manual relations; `Enter` opens one, `d` removes it |
 | `Enter`/`→` on Settings | Open the settings area |
+| `0`-`9`, `Backspace` (settings) | Edit the daily limit under the cursor |
 | `Space` (settings) | Toggle the account or region under the cursor |
 | `Enter` (settings) | Save; rescans what the change affects |
 | `Esc` (settings) | Discard unsaved changes |
