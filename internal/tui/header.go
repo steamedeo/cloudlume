@@ -25,6 +25,10 @@ func (m Model) renderHeader() string {
 	}
 
 	var pills []string
+	problems := m.problemsPill()
+	if problems != "" {
+		pills = append(pills, problems)
+	}
 	if ok > 0 {
 		pills = append(pills, pill(fmt.Sprintf("%d UP", ok), colGreen, true))
 	}
@@ -65,8 +69,13 @@ func (m Model) renderHeader() string {
 
 	leftW := lipgloss.Width(left)
 	rightW := lipgloss.Width(right)
-	// If there's no room for both sides, drop the right side (status
-	// pills/sync time are decorative) rather than let the line run wider
+	if leftW+1+rightW > m.width {
+		// Of everything on the right, problems matter most.
+		right = problems
+		rightW = lipgloss.Width(right)
+	}
+	// If there's still no room for both sides, drop the right side rather
+	// than let the line run wider
 	// than the terminal — an overlong line gets soft-wrapped by the outer
 	// page style, which corrupts the whole layout below it, not just this
 	// row.
@@ -95,6 +104,8 @@ func (m Model) renderFooter() string {
 		legend = "type to search   ↑/↓ select   space mark several   enter continue   tab flip direction   esc cancel"
 	case m.overlay == overlayProblems:
 		legend = "↑/↓ select   enter open   r check again   e unread services   esc close"
+	case m.overlay == overlayLogs:
+		legend = "↑/↓ select   pgup/pgdn scroll   t 1h/24h   r reload   esc back"
 	case m.overlay != overlayNone:
 		legend = "↑/↓ select   enter open   esc close"
 	case m.filtering:

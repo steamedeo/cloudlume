@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/steamedeo/cloudlume/internal/model"
+	"github.com/steamedeo/cloudlume/internal/provider"
 )
 
 // detailLink is one relation shown in the detail view.
@@ -191,6 +192,9 @@ func (m Model) renderDetailView(resources []model.Resource, width, height int) s
 	hint = "a add relation   " + hint
 	if m.selectedManualLink() != nil {
 		hint = "d remove relation   " + hint
+	}
+	if provider.LogReaderFor(m.providers, r) != nil {
+		hint = "o error logs   " + hint
 	}
 	if len(links) > 0 {
 		hint = "↑/↓ relation   enter follow   " + hint

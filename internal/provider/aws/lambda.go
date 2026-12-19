@@ -180,6 +180,12 @@ func functionToResource(s scope, fn types.FunctionConfiguration) model.Resource 
 		{Label: "Last Deploy", Value: string(fn.LastUpdateStatus)},
 	}
 
+	if fn.LoggingConfig != nil {
+		if g := awssdk.ToString(fn.LoggingConfig.LogGroup); g != "" && g != defaultLogGroup(name) {
+			r.Details = append(r.Details, model.Detail{Label: logGroupLabel, Value: g})
+		}
+	}
+
 	relTo(&r.Relations, model.RelUsesRole, awssdk.ToString(fn.Role), "execution role")
 	if fn.VpcConfig != nil {
 		for _, sn := range fn.VpcConfig.SubnetIds {

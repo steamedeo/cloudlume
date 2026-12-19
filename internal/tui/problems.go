@@ -233,3 +233,26 @@ func (m Model) problemsEmpty() string {
 	}
 	return "no problems found"
 }
+
+// problemsPill is the header badge: how many things are broken or, if
+// nothing is, worth a look, across every account. It counts what is already
+// known and never starts a check.
+func (m Model) problemsPill() string {
+	broken, minor := 0, 0
+	for _, a := range m.accounts {
+		for _, p := range m.accountProblems(a.Name) {
+			if p.Severity == model.SeverityCritical {
+				broken++
+			} else {
+				minor++
+			}
+		}
+	}
+	switch {
+	case broken > 0:
+		return pill(fmt.Sprintf("✗ %d %s", broken, plural(broken, "PROBLEM", "PROBLEMS")), colRed, true)
+	case minor > 0:
+		return pill(fmt.Sprintf("! %d TO CHECK", minor), colAmber, true)
+	}
+	return ""
+}

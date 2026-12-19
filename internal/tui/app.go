@@ -16,7 +16,7 @@ import (
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
-const appVersion = "v0.6.0"
+const appVersion = "v0.7.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -43,6 +43,7 @@ const (
 	overlayIssues                  // services that could not be read
 	overlayEntryPoints             // what can be reached from the internet
 	overlayProblems                // what is wrong right now (see problems.go)
+	overlayLogs                    // one resource's recent errors (see logs.go)
 	overlayLink                    // adding manual relations (see linkeditor.go)
 )
 
@@ -116,6 +117,8 @@ type Model struct {
 	linkEditor    linkEditor // state of overlayLink
 	notice        notice     // outcome of the last relation change
 	linksReturn   linksReturn
+	logs          logsView // state of overlayLogs
+	logsGen       int      // which log read is current
 
 	filtering   bool   // currently typing into the fuzzy-filter input
 	filterQuery string // active fuzzy-filter query for the current tab
@@ -349,6 +352,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyDiagnosis(msg)
 		return m, nil
 
+	case logsMsg:
+		m.applyLogs(msg)
+		return m, nil
+
 	case linksChangedMsg:
 		return m.applyLinksChanged(msg), nil
 	}
@@ -459,6 +466,12 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "a":
 			if r := m.selectedResource(); r != nil {
 				m.openLinkEditor(*r)
+			}
+			return m, nil
+		case "o":
+			if r := m.selectedResource(); r != nil && provider.LogReaderFor(m.providers, *r) != nil {
+				cmd := m.openLogs(*r)
+				return m, cmd
 			}
 			return m, nil
 		case "d":

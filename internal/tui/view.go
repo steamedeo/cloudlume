@@ -18,30 +18,29 @@ func (m Model) View() string {
 	header := m.renderHeader()
 	footer := m.renderFooter()
 
-	// Sidebar/main are cardStyle boxes: Width()/Height() set the content
-	// box, and the border adds cardBorderSize on top of that in each
-	// dimension. Both cards render at the same requested height, so the
-	// on-screen row they occupy is (contentHeight + cardBorderSize) tall —
-	// subtract that here so the two cards plus header/footer fit exactly
-	// inside m.height, or the outer page wraps and corrupts the layout.
-	availableHeight := m.height - lipgloss.Height(header) - lipgloss.Height(footer)
-	contentHeight := availableHeight - cardBorderSize
-	if contentHeight < 5 {
-		contentHeight = 5
-	}
-
+	mainWidth, contentHeight := m.mainSize()
 	sidebar := m.renderSidebar(contentHeight)
-
-	// Likewise for width: the sidebar renders at sidebarWidth+cardBorderSize
-	// on screen, then a 1-column gap, then the main card at
-	// mainWidth+cardBorderSize — all three must sum to m.width.
-	mainWidth := m.width - (sidebarWidth + cardBorderSize) - 1 - cardBorderSize
-	if mainWidth < 20 {
-		mainWidth = 20
-	}
 	main := m.renderMain(mainWidth, contentHeight)
 
 	body := lipgloss.JoinHorizontal(lipgloss.Top, sidebar, " ", main)
 
 	return pageStyle.Width(m.width).Render(strings.Join([]string{header, body, footer}, "\n"))
+}
+
+// mainSize is the content size of the main panel. The sidebar has the same
+// height.
+func (m Model) mainSize() (width, height int) {
+	// Sidebar/main are cardStyle boxes: Width()/Height() set the content
+	// box, and the border adds cardBorderSize on top of that in each
+	// dimension. Both cards render at the same requested height, so the
+	// on-screen row they occupy is (height + cardBorderSize) tall —
+	// subtract that here so the two cards plus header/footer fit exactly
+	// inside m.height, or the outer page wraps and corrupts the layout.
+	height = m.height - lipgloss.Height(m.renderHeader()) - lipgloss.Height(m.renderFooter()) - cardBorderSize
+
+	// Likewise for width: the sidebar renders at sidebarWidth+cardBorderSize
+	// on screen, then a 1-column gap, then the main card at
+	// width+cardBorderSize — all three must sum to m.width.
+	width = m.width - (sidebarWidth + cardBorderSize) - 1 - cardBorderSize
+	return maxInt(20, width), maxInt(5, height)
 }

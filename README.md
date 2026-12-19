@@ -86,7 +86,8 @@ The **Manual** tab (`0`) lists every manual relation of the selected account.
 ### Problems
 
 Press `w` to see what is wrong in the selected account (or all accounts),
-worst first. `Enter` opens the resource.
+worst first. `Enter` opens the resource. A badge in the header shows how many
+are already known.
 
 | Checked | Reported |
 | --- | --- |
@@ -102,6 +103,17 @@ listed under "Not checked".
 
 The profile needs `cloudwatch:DescribeAlarms`, `cloudwatch:ListMetrics` and
 `cloudwatch:GetMetricData` (all in `ReadOnlyAccess`).
+
+### Error logs
+
+Press `o` on a Lambda function's page to read the errors it logged in the last
+hour, or `t` for the last 24. Messages that only differ in ids and numbers are
+grouped with a count, and the latest one is shown in full.
+
+Logs are read only when you ask, newest first, up to a limit; "newest only"
+in the title means there was more. They can hold sensitive data, so they are
+never saved. cloudlume uses the basic log search, not Logs Insights, which is
+billed by the data it scans. The profile needs `logs:FilterLogEvents`.
 
 ### Entry points
 
@@ -148,6 +160,7 @@ go build -o cloudlume ./cmd/cloudlume
 | `PgUp`/`PgDn` (detail view) | Scroll |
 | `a` (detail view) | Add a relation by hand |
 | `d` (detail view) | Remove the selected manual relation |
+| `o` (Lambda detail view) | Show recent error logs; `t` switches between 1 and 24 hours |
 | `/` | Fuzzy-filter resources in the current tab by name |
 | `f`/`Ctrl+F` | Search every account and category; `Enter` opens the result |
 | `c` | Show what changed since each account's previous scan |

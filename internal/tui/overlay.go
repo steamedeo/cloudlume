@@ -143,6 +143,7 @@ func (m *Model) closeOverlay() {
 	m.overlayQuery = ""
 	m.overlayCursor = 0
 	m.linkEditor = linkEditor{}
+	m.logs = logsView{}
 }
 
 // overlayRows is how many selectable rows the open overlay has.
@@ -156,6 +157,9 @@ func (m Model) overlayRows() int {
 func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.overlay == overlayLink {
 		return m.handleLinkEditorKey(msg)
+	}
+	if m.overlay == overlayLogs {
+		return m.handleLogsKey(msg)
 	}
 	switch msg.Type {
 	case tea.KeyEsc:
@@ -288,13 +292,20 @@ func (m Model) issueItems() []listItem {
 	return items
 }
 
+// overlayContentSize is the room an overlay has below its title and
+// divider, given the main panel's size.
+func overlayContentSize(width, height int) (int, int) {
+	return width - cardPaddingX, maxInt(3, height-2)
+}
+
+// overlaySize is overlayContentSize for the current terminal.
+func (m Model) overlaySize() (int, int) {
+	return overlayContentSize(m.mainSize())
+}
+
 // renderOverlayMain draws the open overlay in the main panel.
 func (m Model) renderOverlayMain(width, height int) string {
-	innerWidth := width - cardPaddingX
-	contentHeight := height - 2 // title + divider
-	if contentHeight < 3 {
-		contentHeight = 3
-	}
+	innerWidth, contentHeight := overlayContentSize(width, height)
 
 	var title, body string
 	switch m.overlay {
@@ -302,6 +313,8 @@ func (m Model) renderOverlayMain(width, height int) string {
 		title = lipgloss.NewStyle().Background(colSky).Foreground(colBgPage).Bold(true).Width(innerWidth).
 			Render(truncate(fmt.Sprintf(" Search all accounts: %s▏", m.overlayQuery), innerWidth))
 		body = m.renderSearchResults(innerWidth, contentHeight)
+	case overlayLogs:
+		title, body = m.logsTitle(innerWidth), m.renderLogs(innerWidth, contentHeight)
 	case overlayProblems:
 		title = boldStyle.Render("Problems") +
 			dimStyle.Render(truncate(m.problemsStatus(), maxInt(0, innerWidth-len("Problems"))))
