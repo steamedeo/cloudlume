@@ -192,6 +192,8 @@ var (
 	quietRE = regexp.MustCompile(`(?:^|[\t\[ ])(?:TRACE|DEBUG|INFO|WARN|WARNING)(?:[\t\] :]|$)`)
 	errorRE = regexp.MustCompile(`\b(?:ERROR|FATAL|CRITICAL)\b|(?:\b|[a-z])(?:Error|Exception)\b|^Traceback|timed out|(?i:^error\b|\berror:)`)
 
+	errorFieldRE = regexp.MustCompile(`^\s*['"]?(?:err|error|exception|cause|errorMessage|message)['"]?:\s*([^\s{\[].*?),?$`)
+
 	uuidRE   = regexp.MustCompile(`[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`)
 	hexRE    = regexp.MustCompile(`\b(?:0x)?[0-9a-fA-F]*\d[0-9a-fA-F]{7,}\b`)
 	numberRE = regexp.MustCompile(`\d+`)
@@ -264,12 +266,34 @@ func errorTitle(msg string) string {
 		if strings.HasPrefix(title, "Traceback") {
 			title = lines[len(lines)-1]
 		}
+		// Node.js prints a logged object over several lines, which starts
+		// with a bare bracket and is not JSON.
+		if t := strings.TrimSpace(title); t == "{" || t == "[" {
+			title = inspectedError(lines)
+		}
 	}
 	title = strings.Join(strings.Fields(title), " ")
 	if r := []rune(title); len(r) > maxTitleLen {
 		title = string(r[:maxTitleLen]) + "…"
 	}
 	return title
+}
+
+// inspectedError finds the line that says what went wrong in an object
+// printed by Node.js: its error field, or else the first line naming an
+// error, or else its first field.
+func inspectedError(lines []string) string {
+	for _, l := range lines[1:] {
+		if m := errorFieldRE.FindStringSubmatch(l); m != nil {
+			return m[1]
+		}
+	}
+	for _, l := range lines[1:] {
+		if errorRE.MatchString(l) {
+			return l
+		}
+	}
+	return strings.Join(lines[:min(2, len(lines))], " ")
 }
 
 // fingerprint is the same for messages that differ only in ids, addresses

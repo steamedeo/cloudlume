@@ -30,6 +30,9 @@ func TestErrorMessages(t *testing.T) {
 		{`{"level":"ERROR","message":{"errorType":"E","errorMessage":"nested"}}`, "E: nested"},
 		{`{"level":"ERROR","message":"save failed","error":"disk full"}`, "disk full"},
 		{"error: cannot connect", "error: cannot connect"},
+		{"2026-12-19T20:00:00.123Z\t" + reqID + "\tERROR\t{\n  err: DatabaseError: pool is closed\n      at run (file:///var/task/db.mjs:1:2) {\n    '$fault': 'client'\n  }\n} Database error", "DatabaseError: pool is closed"},
+		{"2026-12-19T20:00:00.123Z\t" + reqID + "\tERROR\t{\n  id: 4,\n  message: 'not found',\n}", "'not found'"},
+		{"2026-12-19T20:00:00.123Z\t" + reqID + "\tERROR\t{\n  id: 4\n}", "{ id: 4"},
 		// These only mention errors.
 		{`{"level":"info","message":"0 errors","error":null}`, ""},
 		{`{"level":30,"msg":"Error count is 0"}`, ""},
