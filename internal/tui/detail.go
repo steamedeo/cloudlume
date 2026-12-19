@@ -226,14 +226,7 @@ func (m Model) renderDetailView(resources []model.Resource, width, height int) s
 	} else {
 		out = append(out, "")
 	}
-	switch {
-	case m.notice.err:
-		out = append(out, lipgloss.NewStyle().Foreground(colRed).Render(truncate(m.notice.text, width)))
-	case m.notice.text != "":
-		out = append(out, lipgloss.NewStyle().Foreground(colGreen).Render(truncate(m.notice.text, width)))
-	default:
-		out = append(out, dimStyle.Render(truncate(hint, width)))
-	}
+	out = append(out, m.renderHint(hint, width))
 	return strings.Join(out, "\n")
 }
 
@@ -286,6 +279,10 @@ func (m Model) handleDetailKey(key string) (Model, bool) {
 	case "esc", "backspace":
 		if n := len(m.history); n > 0 {
 			prev := m.history[n-1]
+			if prev == linksReturnKey {
+				m.returnToLinksTab()
+				return m, true
+			}
 			rest := m.history[:n-1]
 			if m.jumpTo(prev) {
 				m.history = rest

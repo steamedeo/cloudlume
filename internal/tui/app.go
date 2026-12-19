@@ -15,7 +15,7 @@ import (
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
-const appVersion = "v0.4.0"
+const appVersion = "v0.5.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -108,6 +108,7 @@ type Model struct {
 	overlayItems  []listItem // rows of the changes/issues overlays
 	linkEditor    linkEditor // state of overlayLink
 	notice        notice     // outcome of the last relation change
+	linksReturn   linksReturn
 
 	filtering   bool   // currently typing into the fuzzy-filter input
 	filterQuery string // active fuzzy-filter query for the current tab
@@ -417,6 +418,11 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return next, cmd
 		}
 	}
+	if m.onLinksTab() && m.focus == focusTable && !m.onSettings() {
+		if next, cmd, handled := m.handleLinksTabKey(msg.String()); handled {
+			return next, cmd
+		}
+	}
 
 	switch msg.String() {
 	case "ctrl+c", "q":
@@ -449,15 +455,20 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "right", "l":
 		m.focus = focusTable
 	case "tab":
-		m.tabIndex = (m.tabIndex + 1) % len(model.AllCategories)
+		m.tabIndex = (m.tabIndex + 1) % len(tabLabels())
 		m.cursor = 0
 		m.closeDetail()
 		m.filterQuery = ""
 	case "shift+tab":
 		m.tabIndex--
 		if m.tabIndex < 0 {
-			m.tabIndex = len(model.AllCategories) - 1
+			m.tabIndex = len(tabLabels()) - 1
 		}
+		m.cursor = 0
+		m.closeDetail()
+		m.filterQuery = ""
+	case "0":
+		m.tabIndex = linksTabIndex()
 		m.cursor = 0
 		m.closeDetail()
 		m.filterQuery = ""
@@ -536,8 +547,12 @@ func (m Model) selectedAccountName() string {
 }
 
 // visibleResources returns resources for the current account selection and
-// active category tab, sorted for stable display.
+// active category tab, sorted for stable display. The manual relations
+// tab has none: see visibleLinks.
 func (m Model) visibleResources() []model.Resource {
+	if m.onLinksTab() {
+		return nil
+	}
 	category := model.AllCategories[m.tabIndex]
 	selected := m.selectedAccountName()
 
@@ -576,8 +591,16 @@ func (m Model) visibleResources() []model.Resource {
 	return out
 }
 
+// rowCount is how many rows the current tab lists.
+func (m Model) rowCount() int {
+	if m.onLinksTab() {
+		return len(m.visibleLinks())
+	}
+	return len(m.visibleResources())
+}
+
 func (m *Model) clampCursor() {
-	rows := len(m.visibleResources())
+	rows := m.rowCount()
 	if m.cursor >= rows {
 		m.cursor = rows - 1
 	}

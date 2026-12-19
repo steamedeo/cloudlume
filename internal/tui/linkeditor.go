@@ -242,17 +242,12 @@ func (m Model) applyLinksChanged(msg linksChangedMsg) Model {
 	m.notice = notice{text: fmt.Sprintf("%s %d %s", verb, n, plural(n, "relation", "relations"))}
 
 	// Put the cursor on what was just added.
-	if r := m.selectedResource(); r != nil && m.detailOpen && len(msg.added) > 0 {
-		shown := false
-		for i, l := range m.detailLinks(*r) {
-			if l.Manual != nil && *l.Manual == msg.added[0] {
-				m.linkCursor, shown = i, true
-			}
-		}
-		if !shown && len(msg.added) == 1 {
+	if len(msg.added) > 0 && m.detailOpen {
+		if !m.selectManualLink(msg.added[0]) && len(msg.added) == 1 {
 			m.notice.text = "the scan already found this relation"
 		}
 	}
+	m.clampCursor() // a row may be gone from the manual relations tab
 	return m
 }
 

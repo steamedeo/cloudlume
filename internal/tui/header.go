@@ -86,7 +86,7 @@ func (m Model) renderHeader() string {
 }
 
 func (m Model) renderFooter() string {
-	legend := "↑/↓ select   ←/→ panel   enter details   / filter   f search   p entry points   c changes   tab/1-9 category   r refresh   q quit"
+	legend := "↑/↓ select   ←/→ panel   enter details   / filter   f search   p entry points   c changes   tab/0-9 category   r refresh   q quit"
 	switch {
 	case m.overlay == overlaySearch:
 		legend = "type to search   ↑/↓ select   enter open   esc close"
@@ -100,6 +100,8 @@ func (m Model) renderFooter() string {
 		legend = "type to filter   enter confirm   esc cancel"
 	case m.detailOpen && m.focus == focusTable && !m.onSettings():
 		legend = "↑/↓ relation   enter follow   a add relation   esc back   pgup/pgdn scroll   f search   q quit"
+	case m.onLinksTab() && m.focus == focusTable && !m.onSettings():
+		legend = "↑/↓ select   enter open   d remove relation   / filter   ←/→ panel   tab/0-9 category   r refresh   q quit"
 	case m.onSettings() && m.focus == focusTable:
 		legend = "↑/↓ move   space toggle   enter save & rescan   esc discard   ← accounts   q quit"
 	case m.onSettings():

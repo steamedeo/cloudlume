@@ -81,6 +81,8 @@ relations show on both resources, marked "manual"; `d` removes the selected
 one. They are saved in the local database, never in AWS, and rescans keep
 them. If a scan later finds the same relation, it is shown once, as detected.
 
+The **Manual** tab (`0`) lists every manual relation of the selected account.
+
 ### Entry points
 
 Press `p` for the internet-facing entry points of the selected account
@@ -133,6 +135,7 @@ go build -o cloudlume ./cmd/cloudlume
 | `p` | Show the internet-facing entry points |
 | `Esc` | Close the detail view, or clear the active filter |
 | `Tab`/`Shift+Tab`, `1`-`9` | Switch resource category |
+| `0` | List the manual relations; `Enter` opens one, `d` removes it |
 | `Enter`/`→` on Settings | Open the settings area |
 | `Space` (settings) | Toggle the region under the cursor |
 | `Enter` (settings) | Save and rescan every account in the selected regions |

@@ -13,14 +13,15 @@ import (
 // fit, it shows a window of tabs around the active one, with ‹ › marking
 // tabs hidden on either side.
 func (m Model) renderTabs(width int) string {
-	n := len(model.AllCategories)
+	labels := tabLabels()
+	n := len(labels)
 	rendered := make([]string, n)
 	widths := make([]int, n)
-	for i, cat := range model.AllCategories {
+	for i, label := range labels {
 		if i == m.tabIndex {
-			rendered[i] = pill(string(cat), colSky, true)
+			rendered[i] = pill(label, colSky, true)
 		} else {
-			rendered[i] = dimStyle.Render(" " + string(cat) + " ")
+			rendered[i] = dimStyle.Render(" " + label + " ")
 		}
 		widths[i] = lipgloss.Width(rendered[i])
 	}
@@ -64,7 +65,7 @@ func (m Model) renderTabs(width int) string {
 // otherwise scrolling past the first page, or an active search, has no
 // visible cue. While actively typing a filter, renderFilterBar takes over
 // the whole row instead (see there for why).
-func (m Model) renderTabsRow(resources []model.Resource, width int) string {
+func (m Model) renderTabsRow(count, width int) string {
 	if m.filtering {
 		return m.renderFilterBar(width)
 	}
@@ -76,12 +77,12 @@ func (m Model) renderTabsRow(resources []model.Resource, width int) string {
 
 	var right string
 	switch {
-	case m.filterQuery != "" && len(resources) == 0:
+	case m.filterQuery != "" && count == 0:
 		right = dimStyle.Render(fmt.Sprintf("/%s  no matches", m.filterQuery))
 	case m.filterQuery != "":
-		right = dimStyle.Render(fmt.Sprintf("/%s  %d/%d", m.filterQuery, m.cursor+1, len(resources)))
-	case len(resources) > 0:
-		right = dimStyle.Render(fmt.Sprintf("%d/%d", m.cursor+1, len(resources)))
+		right = dimStyle.Render(fmt.Sprintf("/%s  %d/%d", m.filterQuery, m.cursor+1, count))
+	case count > 0:
+		right = dimStyle.Render(fmt.Sprintf("%d/%d", m.cursor+1, count))
 	default:
 		return tabs
 	}
@@ -144,14 +145,20 @@ func (m Model) renderMain(width, height int) string {
 		contentHeight = 3
 	}
 
+	count := len(resources)
 	var content string
-	if m.detailOpen {
+	switch {
+	case m.onLinksTab():
+		rows := m.visibleLinks()
+		count = len(rows)
+		content = m.renderLinksTab(rows, innerWidth, contentHeight)
+	case m.detailOpen:
 		content = m.renderDetailView(resources, innerWidth, contentHeight)
-	} else {
+	default:
 		content = m.renderTable(resources, innerWidth, contentHeight, showAccountCol)
 	}
 
-	tabsRow := m.renderTabsRow(resources, innerWidth)
+	tabsRow := m.renderTabsRow(count, innerWidth)
 
 	body := tabsRow + "\n"
 	if issues != "" {
