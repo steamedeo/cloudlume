@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,24 +13,41 @@ import (
 
 	"github.com/steamedeo/cloudlume/internal/model"
 	"github.com/steamedeo/cloudlume/internal/provider"
+	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
 const logsTimeout = 45 * time.Second
 
-// logWindows are the time spans t switches between.
-var logWindows = []struct {
-	span  time.Duration
-	label string
-}{
-	{time.Hour, "last hour"},
-	{24 * time.Hour, "last 24 hours"},
+// nextWindow is the time span t switches to from w.
+func nextWindow(w time.Duration) time.Duration {
+	i := slices.Index(settings.LookBacks, w)
+	return settings.LookBacks[(i+1)%len(settings.LookBacks)]
+}
+
+// readBack says how far an incomplete report goes.
+func readBack(r model.LogReport) string {
+	if r.ReadBackTo.IsZero() {
+		return "the search did not finish"
+	}
+	return "only read back to " + r.ReadBackTo.Local().Format("Jan 2 15:04")
+}
+
+// readLogsCmd reads one resource's error logs and passes on the result.
+func readLogsCmd(ps []provider.Provider, r model.Resource, window time.Duration, result func(model.LogReport, error) tea.Msg) tea.Cmd {
+	reader := provider.LogReaderFor(ps, r)
+	account := model.Account{Provider: r.Provider, Name: r.Account, ID: r.AccountID}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), logsTimeout)
+		defer cancel()
+		return result(reader.ErrorLogs(ctx, account, r, window))
+	}
 }
 
 // logsView is the state of the error logs overlay. It is dropped when the
 // overlay closes: logs may hold sensitive data, so they are never kept.
 type logsView struct {
 	resource model.Resource
-	window   int // index into logWindows
+	window   time.Duration // what the report covers
 	loading  bool
 	report   model.LogReport
 	err      error
@@ -51,22 +69,18 @@ func (m *Model) openLogs(r model.Resource) tea.Cmd {
 
 func (m *Model) loadLogs() tea.Cmd {
 	r := m.logs.resource
-	reader := provider.LogReaderFor(m.providers, r)
-	if reader == nil {
+	if provider.LogReaderFor(m.providers, r) == nil {
 		return nil
 	}
 	m.logsGen++ // results of an earlier read are dropped
 	m.logs.loading, m.logs.err, m.logs.report, m.logs.scroll = true, nil, model.LogReport{}, 0
+	m.logs.window = m.window
 	m.overlayCursor = 0
 
-	gen, window := m.logsGen, logWindows[m.logs.window].span
-	account := model.Account{Provider: r.Provider, Name: r.Account, ID: r.AccountID}
-	return m.metered(func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), logsTimeout)
-		defer cancel()
-		report, err := reader.ErrorLogs(ctx, account, r, window)
+	gen := m.logsGen
+	return m.metered(readLogsCmd(m.providers, r, m.window, func(report model.LogReport, err error) tea.Msg {
 		return logsMsg{gen: gen, report: report, err: err}
-	})
+	}))
 }
 
 func (m *Model) applyLogs(msg logsMsg) {
@@ -85,6 +99,12 @@ func (m Model) handleLogsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch msg.String() {
 	case "esc", "q", "o":
+		m.closeLogs()
+	case "enter":
+		// Already on the function's page unless a search led here.
+		if m.search.active && !m.jumpTo(m.logs.resource.Key()) {
+			return m, nil
+		}
 		m.closeOverlay()
 	case "up", "k":
 		move(-1)
@@ -101,7 +121,7 @@ func (m Model) handleLogsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "t":
 		cmd := m.guard(false, func(m *Model, _ bool) tea.Cmd {
-			m.logs.window = (m.logs.window + 1) % len(logWindows)
+			m.window = nextWindow(m.window)
 			return m.loadLogs()
 		})
 		return m, cmd
@@ -112,11 +132,11 @@ func (m Model) handleLogsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // logsTitle says whose logs these are and what was found.
 func (m Model) logsTitle(width int) string {
 	const label = "Error logs"
-	parts := []string{m.logs.resource.Name, logWindows[m.logs.window].label}
+	parts := []string{m.logs.resource.Name, model.LastSpan(m.logs.window)}
 	if rep := m.logs.report; rep.Errors > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s, %d different", rep.Errors, plural(rep.Errors, "error", "errors"), len(rep.Groups)))
 		if rep.Partial {
-			parts = append(parts, "newest only")
+			parts = append(parts, readBack(rep))
 		}
 	}
 	return boldStyle.Render(label) + dimStyle.Render(ansi.Truncate("  "+strings.Join(parts, " · "), maxInt(0, width-len(label)), "…"))
@@ -148,7 +168,7 @@ func (m Model) renderLogs(width, height int) string {
 	line := func(style lipgloss.Style, s string) string {
 		return style.Render(ansi.Truncate(s, width, "…"))
 	}
-	window := logWindows[m.logs.window].label
+	window := model.LastSpan(m.logs.window)
 	switch {
 	case m.logs.loading:
 		return line(dimStyle, "  reading logs…")
@@ -157,10 +177,10 @@ func (m Model) renderLogs(width, height int) string {
 	case len(m.logs.report.Groups) == 0:
 		text := "  no errors logged in the " + window
 		if m.logs.report.Partial {
-			text = "  no errors in the newest messages of the " + window + ", older ones were not read"
+			text = "  no errors found, but " + readBack(m.logs.report)
 		}
-		if m.logs.window == 0 {
-			text += " (t looks back 24 hours)"
+		if next := nextWindow(m.logs.window); next > m.logs.window {
+			text += " (t looks back " + model.Span(next) + ")"
 		}
 		return line(dimStyle, text)
 	}

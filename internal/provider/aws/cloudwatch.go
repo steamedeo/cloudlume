@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	metricWindow = time.Hour
-	metricPeriod = 300 // seconds
+	// recentWindow is what CloudWatch can limit a list of metrics to.
+	recentWindow = 3 * time.Hour
 	// metricsPerCall is GetMetricData's limit. Calls are free to batch:
 	// AWS bills per metric.
 	metricsPerCall = 500
@@ -36,7 +36,7 @@ type cloudWatch interface {
 
 // Diagnose reads firing alarms and Lambda errors in every region where
 // the account has resources.
-func (p *Provider) Diagnose(ctx context.Context, account model.Account, resources []model.Resource, budget *provider.Budget) provider.Diagnosis {
+func (p *Provider) Diagnose(ctx context.Context, account model.Account, resources []model.Resource, window time.Duration, budget *provider.Budget) provider.Diagnosis {
 	byRegion := map[string][]model.Resource{}
 	for _, r := range resources {
 		byRegion[r.Region] = append(byRegion[r.Region], r)
@@ -52,12 +52,12 @@ func (p *Provider) Diagnose(ctx context.Context, account model.Account, resource
 			d.Failures = append(d.Failures, region+": "+errSummary(err))
 			continue
 		}
-		diagnoseRegion(ctx, cloudwatch.NewFromConfig(cfg), account.Name, region, byRegion[region], budget, &d)
+		diagnoseRegion(ctx, cloudwatch.NewFromConfig(cfg), account.Name, region, byRegion[region], window, budget, &d)
 	}
 	return d
 }
 
-func diagnoseRegion(ctx context.Context, cw cloudWatch, account, region string, resources []model.Resource, budget *provider.Budget, d *provider.Diagnosis) {
+func diagnoseRegion(ctx context.Context, cw cloudWatch, account, region string, resources []model.Resource, window time.Duration, budget *provider.Budget, d *provider.Diagnosis) {
 	alarms, err := firingAlarms(ctx, cw, account, region, resources)
 	d.Problems = append(d.Problems, alarms...)
 	if err != nil {
@@ -73,7 +73,7 @@ func diagnoseRegion(ctx context.Context, cw cloudWatch, account, region string, 
 	if len(functions) == 0 {
 		return
 	}
-	if err := lambdaErrors(ctx, cw, region, functions, budget, d); err != nil {
+	if err := lambdaErrors(ctx, cw, region, functions, window, budget, d); err != nil {
 		d.Failures = append(d.Failures, "Lambda metrics ("+region+"): "+errSummary(err))
 	}
 }
@@ -171,22 +171,22 @@ func alarmResource(resources []model.Resource, dims []types.Dimension) *model.Re
 	return nil
 }
 
-// lambdaErrors finds functions with errors or throttles in the last hour.
+// lambdaErrors finds functions with errors or throttles in the last window.
 // To keep the bill down it first asks which functions were active at all,
 // which is not billed per metric, and reads the number of invocations only
 // for the ones that failed.
-func lambdaErrors(ctx context.Context, cw cloudWatch, region string, functions map[string]model.Resource, budget *provider.Budget, d *provider.Diagnosis) error {
+func lambdaErrors(ctx context.Context, cw cloudWatch, region string, functions map[string]model.Resource, window time.Duration, budget *provider.Budget, d *provider.Diagnosis) error {
 	skipped := 0
 	read := func(metric string, names []string) (map[string]float64, error) {
 		n := budget.Take(len(names))
 		skipped += len(names) - n
 		d.Metrics += n
-		return lambdaSums(ctx, cw, metric, names[:n])
+		return lambdaSums(ctx, cw, metric, names[:n], window)
 	}
 
 	var active [2][]string
 	for i, metric := range []string{"Errors", "Throttles"} {
-		names, err := activeFunctions(ctx, cw, metric, functions)
+		names, err := activeFunctions(ctx, cw, metric, functions, window)
 		if err != nil {
 			return err
 		}
@@ -222,13 +222,13 @@ func lambdaErrors(ctx context.Context, cw cloudWatch, region string, functions m
 				pr.Severity = model.SeverityWarn
 			}
 		}
-		pr.Text = text + " in the last hour"
+		pr.Text = text + " in the " + model.LastSpan(window)
 		d.Problems = append(d.Problems, pr)
 	}
 	for _, name := range active[1] {
 		if n := throttles[name]; n > 0 {
 			d.Problems = append(d.Problems, model.NewProblem(functions[name], model.SeverityCritical,
-				"throttled "+count(n, "time", "times")+" in the last hour"))
+				"throttled "+count(n, "time", "times")+" in the "+model.LastSpan(window)))
 		}
 	}
 	if skipped > 0 {
@@ -237,16 +237,20 @@ func lambdaErrors(ctx context.Context, cw cloudWatch, region string, functions m
 	return rateErr
 }
 
-// activeFunctions lists the scanned functions that published metric in
-// about the last three hours.
-func activeFunctions(ctx context.Context, cw cloudWatch, metric string, functions map[string]model.Resource) ([]string, error) {
+// activeFunctions lists the scanned functions that may have published
+// metric within window: those active in about the last three hours if that
+// covers it, or else in the last two weeks.
+func activeFunctions(ctx context.Context, cw cloudWatch, metric string, functions map[string]model.Resource, window time.Duration) ([]string, error) {
 	seen := map[string]bool{}
-	p := cloudwatch.NewListMetricsPaginator(cw, &cloudwatch.ListMetricsInput{
-		Namespace:      awssdk.String("AWS/Lambda"),
-		MetricName:     awssdk.String(metric),
-		Dimensions:     []types.DimensionFilter{{Name: awssdk.String("FunctionName")}},
-		RecentlyActive: types.RecentlyActivePt3h,
-	})
+	in := &cloudwatch.ListMetricsInput{
+		Namespace:  awssdk.String("AWS/Lambda"),
+		MetricName: awssdk.String(metric),
+		Dimensions: []types.DimensionFilter{{Name: awssdk.String("FunctionName")}},
+	}
+	if window <= recentWindow {
+		in.RecentlyActive = types.RecentlyActivePt3h
+	}
+	p := cloudwatch.NewListMetricsPaginator(cw, in)
 	for p.HasMorePages() {
 		page, err := p.NextPage(ctx)
 		if err != nil {
@@ -272,8 +276,13 @@ func activeFunctions(ctx context.Context, cw cloudWatch, metric string, function
 	return names, nil
 }
 
-// lambdaSums totals a metric over the last hour for each function.
-func lambdaSums(ctx context.Context, cw cloudWatch, metric string, names []string) (map[string]float64, error) {
+// lambdaSums totals a metric over the last window for each function.
+func lambdaSums(ctx context.Context, cw cloudWatch, metric string, names []string, window time.Duration) (map[string]float64, error) {
+	// Hourly values keep a week of 500 metrics within one response.
+	period := int32(3600)
+	if window <= time.Hour {
+		period = 300
+	}
 	sums := make(map[string]float64, len(names))
 	end := time.Now()
 	for _, batch := range chunks(names, metricsPerCall) {
@@ -287,13 +296,13 @@ func lambdaSums(ctx context.Context, cw cloudWatch, metric string, names []strin
 						MetricName: awssdk.String(metric),
 						Dimensions: []types.Dimension{{Name: awssdk.String("FunctionName"), Value: awssdk.String(name)}},
 					},
-					Period: awssdk.Int32(metricPeriod),
+					Period: awssdk.Int32(period),
 					Stat:   awssdk.String("Sum"),
 				},
 			}
 		}
 		p := cloudwatch.NewGetMetricDataPaginator(cw, &cloudwatch.GetMetricDataInput{
-			StartTime:         awssdk.Time(end.Add(-metricWindow)),
+			StartTime:         awssdk.Time(end.Add(-window)),
 			EndTime:           awssdk.Time(end),
 			MetricDataQueries: queries,
 		})

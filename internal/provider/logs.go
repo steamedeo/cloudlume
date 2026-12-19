@@ -2,10 +2,14 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/steamedeo/cloudlume/internal/model"
 )
+
+// ErrNoLogs is returned for a resource that never logged anything.
+var ErrNoLogs = errors.New("the function has no log group: it never ran, or may not write logs")
 
 // LogReader is optionally implemented by providers that can read what a
 // resource logged.

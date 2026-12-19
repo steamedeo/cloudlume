@@ -24,14 +24,15 @@ const (
 // diagnosis is the state of one account's live checks.
 type diagnosis struct {
 	running bool
-	gen     int       // which check is running; older results are dropped
-	at      time.Time // when the result arrived; zero if never
+	window  time.Duration // what the result covers, or will
+	gen     int           // which check is running; older results are dropped
+	at      time.Time     // when the result arrived; zero if never
 	result  provider.Diagnosis
 }
 
-func (d diagnosis) fresh(now time.Time) bool {
+func (d diagnosis) fresh(now time.Time, window time.Duration) bool {
 	// A check that failed is tried again next time, not remembered.
-	return !d.at.IsZero() && len(d.result.Failures) == 0 && now.Sub(d.at) < diagnosisTTL
+	return !d.at.IsZero() && d.window == window && len(d.result.Failures) == 0 && now.Sub(d.at) < diagnosisTTL
 }
 
 type diagnosisMsg struct {
@@ -40,11 +41,11 @@ type diagnosisMsg struct {
 	result  provider.Diagnosis
 }
 
-func diagnoseCmd(d provider.Diagnoser, account model.Account, resources []model.Resource, budget *provider.Budget, gen int) tea.Cmd {
+func diagnoseCmd(d provider.Diagnoser, account model.Account, resources []model.Resource, window time.Duration, budget *provider.Budget, gen int) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), diagnosisTimeout)
 		defer cancel()
-		return diagnosisMsg{account: account.Name, gen: gen, result: d.Diagnose(ctx, account, resources, budget)}
+		return diagnosisMsg{account: account.Name, gen: gen, result: d.Diagnose(ctx, account, resources, window, budget)}
 	}
 }
 
@@ -71,42 +72,56 @@ func (m *Model) openProblems() tea.Cmd {
 
 func (m *Model) startDiagnosis(force bool) tea.Cmd {
 	defer m.refreshProblems()
+	if len(m.diagnosisDue(force)) == 0 {
+		return nil
+	}
+	return m.guard(true, func(m *Model, overLimit bool) tea.Cmd { return m.diagnose(force, overLimit) })
+}
+
+// diagnosisDue lists the accounts to check: unless forced, those without a
+// recent result for the current window.
+func (m Model) diagnosisDue(force bool) []model.Account {
 	var accounts []model.Account
 	for _, a := range m.problemAccounts() {
 		d := m.diagnoses[a.Name]
-		if provider.DiagnoserFor(m.providers, a.Provider) == nil || d.running ||
-			len(m.byAccount[a.Name]) == 0 || (!force && d.fresh(time.Now())) {
+		if provider.DiagnoserFor(m.providers, a.Provider) == nil || (d.running && d.window == m.window) ||
+			len(m.byAccount[a.Name]) == 0 || (!force && d.fresh(time.Now(), m.window)) {
 			continue
 		}
 		accounts = append(accounts, a)
 	}
-	if len(accounts) == 0 {
-		return nil
-	}
-	return m.guard(true, func(m *Model, overLimit bool) tea.Cmd { return m.diagnose(accounts, overLimit) })
+	return accounts
 }
 
-// diagnose checks accounts, reading no more metrics than the daily limit
-// has left unless the user chose to go over it.
-func (m *Model) diagnose(accounts []model.Account, overLimit bool) tea.Cmd {
+// nextDiagnosisWindow switches the problems view to the next time span.
+func (m *Model) nextDiagnosisWindow() tea.Cmd {
+	return m.guard(true, func(m *Model, overLimit bool) tea.Cmd {
+		m.window = nextWindow(m.window)
+		return m.diagnose(false, overLimit)
+	})
+}
+
+// diagnose starts the checks that are due, reading no more metrics than the
+// daily limit has left unless the user chose to go over it.
+func (m *Model) diagnose(force, overLimit bool) tea.Cmd {
+	defer m.refreshProblems()
 	metrics := metricsPerCheck
 	if limit := m.settings.DailyMetrics; limit > 0 && !overLimit {
 		metrics = clampInt(limit-m.usage.Today().Metrics, 0, metricsPerCheck)
 	}
 	budget := provider.NewBudget(metrics)
 	var cmds []tea.Cmd
-	for _, a := range accounts {
+	for _, a := range m.diagnosisDue(force) {
 		d := m.diagnoses[a.Name]
-		if d.running {
-			continue
+		if d.window != m.window {
+			d = diagnosis{window: m.window} // the old result covers another time span
 		}
 		diagnoser := provider.DiagnoserFor(m.providers, a.Provider)
 		m.diagnosisGen++
 		d.running, d.gen = true, m.diagnosisGen
 		m.diagnoses[a.Name] = d
-		cmds = append(cmds, m.metered(diagnoseCmd(diagnoser, a, m.byAccount[a.Name], budget, d.gen)))
+		cmds = append(cmds, m.metered(diagnoseCmd(diagnoser, a, m.byAccount[a.Name], m.window, budget, d.gen)))
 	}
-	m.refreshProblems()
 	return tea.Batch(cmds...)
 }
 
@@ -115,7 +130,7 @@ func (m *Model) applyDiagnosis(msg diagnosisMsg) {
 	if !d.running || d.gen != msg.gen {
 		return // the regions changed since it started
 	}
-	m.diagnoses[msg.account] = diagnosis{at: time.Now(), result: msg.result}
+	m.diagnoses[msg.account] = diagnosis{at: time.Now(), window: d.window, result: msg.result}
 	m.refreshProblems()
 }
 
@@ -129,15 +144,20 @@ func (m Model) accountProblems(account string) []model.Problem {
 // cursor stays on its row if the user moved it, and otherwise on the first
 // problem, so that worse ones arriving late are not missed.
 func (m *Model) refreshProblems() {
-	if m.openView() != overlayProblems {
-		return
+	if m.openView() == overlayProblems {
+		m.replaceItems(m.problemItems())
 	}
+}
+
+// replaceItems swaps the rows of an open list for newer ones, keeping the
+// cursor on its row if the user moved it and on the first one otherwise.
+func (m *Model) replaceItems(items []listItem) {
 	moved := m.overlayCursor != firstRow(m.overlayItems)
 	var current listItem
 	if m.overlayCursor < len(m.overlayItems) {
 		current = m.overlayItems[m.overlayCursor]
 	}
-	m.overlayItems = m.problemItems()
+	m.overlayItems = items
 	m.overlayCursor = firstRow(m.overlayItems)
 	if !moved {
 		return
@@ -236,7 +256,7 @@ func (m Model) problemsStatus() string {
 			oldest = d.at
 		}
 	}
-	parts := []string{fmt.Sprintf("%d", problems), scope}
+	parts := []string{fmt.Sprintf("%d", problems), scope, model.LastSpan(m.window)}
 	switch {
 	case running:
 		parts = append(parts, "checking alarms and metrics…")

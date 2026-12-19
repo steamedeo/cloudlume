@@ -10,6 +10,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"time"
 )
 
 // DefaultRegion is the single region scanned until the user picks others.
@@ -35,6 +36,18 @@ type Settings struct {
 	// metrics may be used per day before cloudlume asks. 0 is no limit.
 	DailyCalls   int
 	DailyMetrics int
+
+	// LookBack is how far back problems and error logs go: one of
+	// LookBacks.
+	LookBack time.Duration
+}
+
+// DefaultLookBack is the quickest and cheapest choice.
+const DefaultLookBack = time.Hour
+
+// LookBacks are the choices for Settings.LookBack, shortest first.
+var LookBacks = []time.Duration{
+	time.Hour, 6 * time.Hour, 24 * time.Hour, 3 * 24 * time.Hour, 7 * 24 * time.Hour,
 }
 
 const (
@@ -50,6 +63,7 @@ func Default() Settings {
 		Regions:      []string{DefaultRegion},
 		DailyCalls:   DefaultDailyCalls,
 		DailyMetrics: DefaultDailyMetrics,
+		LookBack:     DefaultLookBack,
 	}
 }
 
@@ -60,6 +74,9 @@ func (s Settings) Normalized() Settings {
 	s.HiddenAccounts = normalized(s.HiddenAccounts)
 	s.DailyCalls = max(s.DailyCalls, 0)
 	s.DailyMetrics = max(s.DailyMetrics, 0)
+	if !slices.Contains(LookBacks, s.LookBack) {
+		s.LookBack = DefaultLookBack
+	}
 	return s
 }
 
@@ -89,7 +106,8 @@ func (s Settings) Validate() error {
 func (s Settings) Equal(o Settings) bool {
 	a, b := s.Normalized(), o.Normalized()
 	return slices.Equal(a.Regions, b.Regions) && slices.Equal(a.HiddenAccounts, b.HiddenAccounts) &&
-		a.DailyCalls == b.DailyCalls && a.DailyMetrics == b.DailyMetrics
+		a.DailyCalls == b.DailyCalls && a.DailyMetrics == b.DailyMetrics &&
+		a.LookBack == b.LookBack
 }
 
 // Repository loads and saves Settings. Load returns Default() values for

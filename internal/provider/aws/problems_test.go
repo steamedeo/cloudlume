@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
@@ -134,7 +135,7 @@ func TestLambdaErrorsAsksOnlyForWhatItNeeds(t *testing.T) {
 	}}
 	rs := []model.Resource{function("bad"), function("fine"), function("rare"), function("idle")}
 	var d provider.Diagnosis
-	diagnoseRegion(context.Background(), cw, "prod", "us-east-1", rs, provider.NewBudget(100), &d)
+	diagnoseRegion(context.Background(), cw, "prod", "us-east-1", rs, time.Hour, provider.NewBudget(100), &d)
 
 	model.SortProblems(d.Problems)
 	want := "x bad: 38 errors (38% of invocations) in the last hour\n" +
@@ -159,7 +160,7 @@ func TestLambdaErrorsStopsAtBudget(t *testing.T) {
 	}}
 	rs := []model.Resource{function("a"), function("b"), function("c")}
 	var d provider.Diagnosis
-	diagnoseRegion(context.Background(), cw, "prod", "us-east-1", rs, provider.NewBudget(2), &d)
+	diagnoseRegion(context.Background(), cw, "prod", "us-east-1", rs, time.Hour, provider.NewBudget(2), &d)
 	if d.Metrics != 2 || cw.queried["Errors"] != 2 || cw.queried["Throttles"] != 0 {
 		t.Errorf("queried %v, reported %d, want 2", cw.queried, d.Metrics)
 	}
@@ -171,7 +172,7 @@ func TestLambdaErrorsStopsAtBudget(t *testing.T) {
 func TestDiagnoseReportsWhatItCouldNotRead(t *testing.T) {
 	cw := &fakeCW{err: errors.New("AccessDenied"), queried: map[string]int{}}
 	var d provider.Diagnosis
-	diagnoseRegion(context.Background(), cw, "prod", "us-east-1", []model.Resource{function("f")}, provider.NewBudget(9), &d)
+	diagnoseRegion(context.Background(), cw, "prod", "us-east-1", []model.Resource{function("f")}, time.Hour, provider.NewBudget(9), &d)
 	if len(d.Failures) != 2 {
 		t.Errorf("alarms and metrics both failed, got %v", d.Failures)
 	}

@@ -18,6 +18,9 @@ import (
 // the saved settings. Edits stay in the draft until saved, so toggling
 // several entries triggers one rescan instead of one per keypress.
 type settingsPage struct {
+	tab   int // index into settingsTabs
+	usage usageTab
+
 	accounts []model.Account // every discovered account, hidden ones included
 	regions  []model.Region  // every selectable region, in display order
 	draft    map[string]bool // region code -> selected
@@ -25,9 +28,11 @@ type settingsPage struct {
 
 	// limits are the daily ones on API calls and paid metrics; 0 is none.
 	limits [2]int
-	typing bool // digits extend the limit at the cursor instead of replacing it
+	// lookBack is how far back problems and error logs go.
+	lookBack time.Duration
+	typing   bool // digits extend the limit at the cursor instead of replacing it
 
-	cursor int // index over accounts, then limits, then regions
+	cursor int // index over accounts, limits, lookBack, then regions
 	saving bool
 
 	notice     string // last save outcome, shown on the status line
@@ -70,6 +75,7 @@ func (p *settingsPage) reset(saved settings.Settings) {
 		p.draft[code] = true
 	}
 	p.limits, p.typing = [2]int{saved.DailyCalls, saved.DailyMetrics}, false
+	p.lookBack = saved.Normalized().LookBack
 	p.hidden = make(map[string]bool, len(saved.HiddenAccounts))
 	for _, name := range saved.HiddenAccounts {
 		p.hidden[name] = true
@@ -93,6 +99,7 @@ func (p settingsPage) draftSettings() settings.Settings {
 	return settings.Settings{
 		Regions: codes, HiddenAccounts: hidden,
 		DailyCalls: p.limits[0], DailyMetrics: p.limits[1],
+		LookBack: p.lookBack,
 	}.Normalized()
 }
 
@@ -102,9 +109,13 @@ func (p settingsPage) dirty(saved settings.Settings) bool {
 
 func (p *settingsPage) moveCursor(delta int) {
 	p.cursor += delta
-	p.cursor = clampInt(p.cursor, 0, len(p.accounts)+len(p.limits)+len(p.regions)-1)
+	p.cursor = clampInt(p.cursor, 0, p.firstRegion()+len(p.regions)-1)
 	p.typing = false
 }
+
+// lookBackRow and firstRegion are cursor positions.
+func (p settingsPage) lookBackRow() int { return len(p.accounts) + len(p.limits) }
+func (p settingsPage) firstRegion() int { return p.lookBackRow() + 1 }
 
 // limitAtCursor is the limit being edited, or nil on any other row.
 func (p *settingsPage) limitAtCursor() *int {
@@ -141,7 +152,9 @@ func (p *settingsPage) toggle() {
 	if p.cursor < len(p.accounts) {
 		name := p.accounts[p.cursor].Name
 		p.hidden[name] = !p.hidden[name]
-	} else if i := p.cursor - len(p.accounts) - len(p.limits); i >= 0 && i < len(p.regions) {
+	} else if p.cursor == p.lookBackRow() {
+		p.lookBack = nextWindow(p.lookBack)
+	} else if i := p.cursor - p.firstRegion(); i >= 0 && i < len(p.regions) {
 		code := p.regions[i].Code
 		p.draft[code] = !p.draft[code]
 	}
@@ -164,6 +177,10 @@ func (p settingsPage) shownCount() int {
 // fall through to the global bindings.
 func (m Model) handleSettingsKey(msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 	p := &m.settingsPage
+	if p.tab == settingsUsage {
+		used := m.handleUsageTabKey(msg.String())
+		return m, nil, used
+	}
 	if p.editLimit(msg.String()) {
 		return m, nil, true
 	}
@@ -231,9 +248,20 @@ func saveSettingsCmd(repo settings.Repository, s settings.Settings) tea.Cmd {
 
 // renderSettingsHeader replaces the category tabs while settings are open.
 func (m Model) renderSettingsHeader(width int) string {
-	title := pill("Settings", colSky, true)
-
 	p := m.settingsPage
+	var tabs []string
+	for i, label := range settingsTabs {
+		if i == p.tab {
+			tabs = append(tabs, pill(label, colSky, true))
+		} else {
+			tabs = append(tabs, dimStyle.Render(" "+label+" "))
+		}
+	}
+	title := strings.Join(tabs, textStyle.Render(" "))
+	if lipgloss.Width(title) > width {
+		title = tabs[p.tab]
+	}
+
 	right := dimStyle.Render(fmt.Sprintf("%d of %d accounts · %d of %d regions",
 		p.shownCount(), len(p.accounts), len(p.draftSettings().Regions), len(p.regions)))
 
@@ -248,6 +276,9 @@ func (m Model) renderSettingsHeader(width int) string {
 // list, scrolled so the cursor stays visible.
 func (m Model) renderSettingsBody(width, height int) string {
 	p := m.settingsPage
+	if p.tab == settingsUsage {
+		return m.renderUsageTab(width, height)
+	}
 	var lines []string
 	cursorLine := 0
 	section := func(title string, help ...string) {
@@ -293,18 +324,28 @@ func (m Model) renderSettingsBody(width, height int) string {
 		if index == p.cursor {
 			cursorLine = len(lines)
 		}
+		value := "no limit"
+		if p.limits[i] > 0 {
+			value = thousands(p.limits[i])
+		}
 		color := usageColor(l.used, p.limits[i])
-		lines = append(lines, limitRow(width, m.focus == focusTable && index == p.cursor, p.limits[i], l.name, l.note, color))
+		lines = append(lines, valueRow(width, m.focus == focusTable && index == p.cursor, value, l.name, l.note, color))
 	}
 	if used.Err != nil {
 		lines = append(lines, lipgloss.NewStyle().Foreground(colRed).Background(colBgCard).
 			Render(truncate("usage not saved: "+used.Err.Error(), width)))
 	}
+	section("Problems and error logs", "A longer time span takes longer to check and makes more calls.")
+	if p.cursor == p.lookBackRow() {
+		cursorLine = len(lines)
+	}
+	lines = append(lines, valueRow(width, m.focus == focusTable && p.cursor == p.lookBackRow(),
+		model.Span(p.lookBack), "Look back", "", colDim))
 	section("Regions to scan",
 		"Resources are scanned only in the selected regions, for every account.",
 		"A per-profile regions override in cloudlume.yaml still takes precedence.")
 	for i, r := range p.regions {
-		row(len(p.accounts)+len(p.limits)+i, p.draft[r.Code], r.Code, r.Name, colDim)
+		row(p.firstRegion()+i, p.draft[r.Code], r.Code, r.Name, colDim)
 	}
 	if len(p.regions) == 0 {
 		lines = append(lines, dimStyle.Render("  no region-scoped providers registered"))
@@ -317,17 +358,13 @@ func (m Model) renderSettingsBody(width, height int) string {
 	return strings.Join(append(lines, "", m.renderSettingsStatus(width)), "\n")
 }
 
-// limitRow renders "name [ 20,000]  note", highlighted at the cursor.
-func limitRow(width int, atCursor bool, limit int, name, note string, noteColor lipgloss.Color) string {
+// valueRow renders "name [ 20,000]  note", highlighted at the cursor.
+func valueRow(width int, atCursor bool, value, name, note string, noteColor lipgloss.Color) string {
 	bg, boxColor := colBgCard, colDim
 	if atCursor {
 		bg, boxColor = colBgCardHi, colSky
 	}
 	base := lipgloss.NewStyle().Background(bg)
-	value := "no limit"
-	if limit > 0 {
-		value = thousands(limit)
-	}
 	plain := fmt.Sprintf("%-22s", name)
 	box := fmt.Sprintf("[%11s]", value)
 	if lipgloss.Width(plain+box) > width {
@@ -382,6 +419,8 @@ func (m Model) renderSettingsStatus(width int) string {
 			Render(truncate("unsaved changes · enter to save · esc to discard", width))
 	case p.notice != "":
 		return dimStyle.Render(truncate(p.notice, width))
+	case p.cursor == p.lookBackRow():
+		return dimStyle.Render(truncate("space for the next choice · enter to save", width))
 	case p.limitAtCursor() != nil:
 		return dimStyle.Render(truncate("type a number, 0 for no limit · enter to save", width))
 	default:

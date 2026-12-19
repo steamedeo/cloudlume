@@ -103,11 +103,18 @@ func (m Model) renderFooter() string {
 	case m.overlay == overlayLink:
 		legend = "type to search   ↑/↓ select   space mark several   enter continue   tab flip direction   esc cancel"
 	case m.overlay == overlayProblems:
-		legend = "↑/↓ select   enter open   r check again   e unread services   esc close"
+		legend = "↑/↓ select   enter open   o search all Lambda logs   t time span   r check again   e unread services   esc close"
+	case m.overlay == overlayLogSearch && m.search.stopped != "":
+		legend = "↑/↓ select   enter read   c continue   r start over   esc back"
+	case m.overlay == overlayLogSearch:
+		legend = "↑/↓ select   enter read   t time span   r search again   esc back"
 	case m.overlay == overlayLimit:
 		legend = "enter continue anyway   esc go back"
 	case m.overlay == overlayLogs:
-		legend = "↑/↓ select   pgup/pgdn scroll   t 1h/24h   r reload   esc back"
+		legend = "↑/↓ select   pgup/pgdn scroll   t time span   r reload   esc back"
+		if m.search.active {
+			legend = "enter open function   " + legend
+		}
 	case m.overlay != overlayNone:
 		legend = "↑/↓ select   enter open   esc close"
 	case m.filtering:
@@ -116,8 +123,10 @@ func (m Model) renderFooter() string {
 		legend = "↑/↓ relation   enter follow   a add relation   esc back   pgup/pgdn scroll   f search   q quit"
 	case m.onLinksTab() && m.focus == focusTable && !m.onSettings():
 		legend = "↑/↓ select   enter open   d remove relation   / filter   ←/→ panel   tab/0-9 category   r refresh   q quit"
+	case m.onSettings() && m.focus == focusTable && m.settingsPage.tab == settingsUsage:
+		legend = "↑/↓ select day   tab general settings   ← accounts   q quit"
 	case m.onSettings() && m.focus == focusTable:
-		legend = "↑/↓ move   space toggle   0-9 edit limit   enter save   esc discard   ← accounts   q quit"
+		legend = "tab API usage   ↑/↓ move   space toggle   0-9 edit limit   enter save   esc discard   ← accounts   q quit"
 	case m.onSettings():
 		legend = "↑/↓ select   enter/→ open settings   r refresh   q quit"
 	}

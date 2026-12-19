@@ -26,9 +26,12 @@ type Record struct {
 type Repository interface {
 	// Add adds the counts in records to what is already stored.
 	Add(ctx context.Context, records []Record) error
-	// Day returns the counts of one day.
-	Day(ctx context.Context, day string) ([]Record, error)
+	// Since returns the counts of day and every later one.
+	Since(ctx context.Context, day string) ([]Record, error)
 }
+
+// KeepDays is how many days of counts are kept.
+const KeepDays = 90
 
 type key struct{ day, provider, account, service string }
 
@@ -108,18 +111,23 @@ func (m *Meter) flush(ctx context.Context) error {
 		m.mu.Unlock()
 	}
 
-	stored, err := m.repo.Day(ctx, m.today())
+	stored, err := m.repo.Since(ctx, m.today())
 	if err != nil {
 		return err
 	}
-	saved := make(map[key]count, len(stored))
-	for _, r := range stored {
-		saved[key{r.Day, r.Provider, r.Account, r.Service}] = count{r.Calls, r.Metrics}
-	}
+	saved := counts(stored)
 	m.mu.Lock()
 	m.saved = saved
 	m.mu.Unlock()
 	return nil
+}
+
+func counts(records []Record) map[key]count {
+	out := make(map[key]count, len(records))
+	for _, r := range records {
+		out[key{r.Day, r.Provider, r.Account, r.Service}] = count{r.Calls, r.Metrics}
+	}
+	return out
 }
 
 // Share is how many calls one account or service made.
@@ -130,6 +138,7 @@ type Share struct {
 
 // Summary is the usage of one day.
 type Summary struct {
+	Day     string // local date, 2006-01-02
 	Calls   int
 	Metrics int
 	// ByAccount and ByService are sorted, most calls first.
@@ -145,10 +154,46 @@ func (m *Meter) Today() Summary {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	s := Summary{Err: m.err}
+	s := summarize(day, m.saved, m.unsaved)
+	s.Err = m.err
+	return s
+}
+
+// History returns every day with calls among the last n, newest first.
+// Today is always in it.
+func (m *Meter) History(ctx context.Context, n int) ([]Summary, error) {
+	today := m.Today()
+	if m.repo == nil {
+		return []Summary{today}, nil
+	}
+	if err := m.Flush(ctx); err != nil {
+		return []Summary{today}, err
+	}
+	stored, err := m.repo.Since(ctx, m.now().AddDate(0, 0, 1-n).Format(time.DateOnly))
+	if err != nil {
+		return []Summary{today}, err
+	}
+	all := counts(stored)
+	days := map[string]bool{}
+	for k := range all {
+		days[k.day] = true
+	}
+	today = m.Today()
+	out := []Summary{today}
+	for day := range days {
+		if day != today.Day {
+			out = append(out, summarize(day, all))
+		}
+	}
+	slices.SortFunc(out, func(a, b Summary) int { return cmp.Compare(b.Day, a.Day) })
+	return out, nil
+}
+
+func summarize(day string, sources ...map[key]count) Summary {
+	s := Summary{Day: day}
 	accounts, services := map[string]int{}, map[string]int{}
-	for _, counts := range []map[key]count{m.saved, m.unsaved} {
-		for k, c := range counts {
+	for _, source := range sources {
+		for k, c := range source {
 			if k.day != day {
 				continue
 			}

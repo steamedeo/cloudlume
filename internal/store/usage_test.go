@@ -13,7 +13,7 @@ func TestUsageAddsUpPerDayAndDropsOldDays(t *testing.T) {
 	ctx := context.Background()
 	repo := openTestDB(t, filepath.Join(t.TempDir(), "cloudlume.db")).Usage()
 	today := time.Now().Format(time.DateOnly)
-	old := time.Now().AddDate(0, 0, -usageDays-2).Format(time.DateOnly)
+	old := time.Now().AddDate(0, 0, -usage.KeepDays-2).Format(time.DateOnly)
 	rec := func(day string, calls, metrics int) usage.Record {
 		return usage.Record{Day: day, Provider: "aws", Account: "prod", Service: "Lambda", Calls: calls, Metrics: metrics}
 	}
@@ -22,11 +22,11 @@ func TestUsageAddsUpPerDayAndDropsOldDays(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := repo.Day(ctx, today)
+	got, err := repo.Since(ctx, today)
 	if err != nil || len(got) != 1 || got[0] != rec(today, 5, 5) {
 		t.Errorf("today = %+v, %v", got, err)
 	}
-	if got, _ := repo.Day(ctx, old); len(got) != 0 {
+	if got, _ := repo.Since(ctx, old); len(got) != 1 {
 		t.Errorf("old day should be dropped, got %+v", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
@@ -48,6 +49,7 @@ func TestSaveThenLoadRoundTripsAcrossReopen(t *testing.T) {
 	want.Regions = append(want.Regions, "ap-southeast-2")
 	want.HiddenAccounts = []string{"sandbox"}
 	want.DailyCalls, want.DailyMetrics = 123, 0
+	want.LookBack = 72 * time.Hour
 	if err := db.Settings().Save(ctx, want); err != nil {
 		t.Fatalf("Save (update): %v", err)
 	}
@@ -64,6 +66,9 @@ func TestSaveThenLoadRoundTripsAcrossReopen(t *testing.T) {
 	wantRegions := []string{"ap-southeast-2", "eu-west-1", "us-east-1"}
 	if !reflect.DeepEqual(got.Regions, wantRegions) {
 		t.Fatalf("regions after reopen = %v, want %v", got.Regions, wantRegions)
+	}
+	if got.LookBack != want.LookBack {
+		t.Fatalf("look back after reopen = %v, want %v", got.LookBack, want.LookBack)
 	}
 	if got.DailyCalls != 123 || got.DailyMetrics != 0 {
 		t.Fatalf("limits after reopen = %d, %d: a removed limit must not turn into the default", got.DailyCalls, got.DailyMetrics)

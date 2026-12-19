@@ -17,7 +17,7 @@ import (
 	"github.com/steamedeo/cloudlume/internal/usage"
 )
 
-const appVersion = "v0.8.0"
+const appVersion = "v0.9.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -45,6 +45,7 @@ const (
 	overlayEntryPoints             // what can be reached from the internet
 	overlayProblems                // what is wrong right now (see problems.go)
 	overlayLogs                    // one resource's recent errors (see logs.go)
+	overlayLogSearch               // errors in every function's logs (see logsearch.go)
 	overlayLimit                   // asks before going over a daily limit (see usage.go)
 	overlayLink                    // adding manual relations (see linkeditor.go)
 )
@@ -123,6 +124,9 @@ type Model struct {
 	logsGen       int            // which log read is current
 	blocked       *blockedAction // what overlayLimit is asking about
 
+	window time.Duration // how far back problems and logs go right now
+	search logSearch     // state of overlayLogSearch
+
 	usage *usage.Meter // counts the API calls the providers make
 
 	filtering   bool   // currently typing into the fuzzy-filter input
@@ -193,6 +197,7 @@ func New(opts Options) Model {
 		manual:       opts.Links,
 		usage:        opts.Usage,
 	}
+	m.window = opts.Settings.Normalized().LookBack
 	if m.usage == nil {
 		m.usage = usage.NewMeter(nil)
 	}
@@ -371,6 +376,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyLogs(msg)
 		return m, nil
 
+	case usageHistoryMsg:
+		m.applyUsageHistory(msg)
+		return m, nil
+
+	case logSearchMsg:
+		cmd := m.applyLogSearch(msg)
+		return m, cmd
+
 	case linksChangedMsg:
 		return m.applyLinksChanged(msg), nil
 	}
@@ -389,6 +402,9 @@ func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
 	}
 
 	regionsChanged := !slices.Equal(m.settings.Normalized().Regions, msg.settings.Normalized().Regions)
+	if msg.settings.LookBack != m.settings.LookBack {
+		m.window = msg.settings.Normalized().LookBack
+	}
 	m.settings = msg.settings
 	p.reset(m.settings)
 	added := m.showAccounts()
@@ -522,6 +538,14 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "w":
 		// openProblems mutates m, so it must run before m is returned.
 		cmd := m.openProblems()
+		return m, cmd
+	}
+	if m.onSettings() && (msg.Type == tea.KeyTab || msg.Type == tea.KeyShiftTab) {
+		delta := 1
+		if msg.Type == tea.KeyShiftTab {
+			delta = -1
+		}
+		cmd := m.switchSettingsTab(delta)
 		return m, cmd
 	}
 	if m.onSettings() && m.focus == focusTable {

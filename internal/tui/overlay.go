@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sahilm/fuzzy"
 
 	"github.com/steamedeo/cloudlume/internal/model"
@@ -144,6 +145,7 @@ func (m *Model) closeOverlay() {
 	m.overlayCursor = 0
 	m.linkEditor = linkEditor{}
 	m.logs = logsView{}
+	m.search = logSearch{}
 }
 
 // overlayRows is how many selectable rows the open overlay has.
@@ -160,6 +162,9 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.overlay == overlayLogs {
 		return m.handleLogsKey(msg)
+	}
+	if m.overlay == overlayLogSearch {
+		return m.handleLogSearchKey(msg)
 	}
 	if m.overlay == overlayLimit {
 		return m.handleLimitKey(msg)
@@ -214,6 +219,16 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		if m.overlay == overlayProblems {
 			cmd := m.startDiagnosis(true)
+			return m, cmd
+		}
+	case "t":
+		if m.overlay == overlayProblems {
+			cmd := m.nextDiagnosisWindow()
+			return m, cmd
+		}
+	case "o":
+		if m.overlay == overlayProblems {
+			cmd := m.guard(false, func(m *Model, over bool) tea.Cmd { return m.startLogSearch(over) })
 			return m, cmd
 		}
 	case "e":
@@ -318,6 +333,10 @@ func (m Model) renderOverlayMain(width, height int) string {
 		body = m.renderSearchResults(innerWidth, contentHeight)
 	case overlayLimit:
 		title, body = m.renderLimitPrompt(innerWidth)
+	case overlayLogSearch:
+		const label = "Errors in Lambda logs"
+		title = boldStyle.Render(label) + dimStyle.Render(truncate(m.logSearchStatus(), maxInt(0, innerWidth-len(label))))
+		body = m.renderListItems(innerWidth, contentHeight, m.logSearchEmpty())
 	case overlayLogs:
 		title, body = m.logsTitle(innerWidth), m.renderLogs(innerWidth, contentHeight)
 	case overlayProblems:
@@ -409,7 +428,7 @@ func (m Model) renderListItems(width, height int, empty string) string {
 	var lines []string
 	for i := offset; i < len(m.overlayItems) && i < offset+height; i++ {
 		it := m.overlayItems[i]
-		text := truncate(it.text, width)
+		text := ansi.Truncate(it.text, width, "…")
 		switch {
 		case i == m.overlayCursor:
 			lines = append(lines, lipgloss.NewStyle().Foreground(colSky).Background(colBgCardHi).Bold(true).

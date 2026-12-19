@@ -8,9 +8,6 @@ import (
 	"github.com/steamedeo/cloudlume/internal/usage"
 )
 
-// usageDays is how many days of API usage are kept.
-const usageDays = 90
-
 // UsageRepo persists daily API call counts in the api_usage table. It
 // implements usage.Repository.
 type UsageRepo struct {
@@ -39,16 +36,16 @@ func (r *UsageRepo) Add(ctx context.Context, records []usage.Record) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM api_usage WHERE day < date('now', 'localtime', ?)`,
-		fmt.Sprintf("-%d days", usageDays)); err != nil {
+		fmt.Sprintf("-%d days", usage.KeepDays)); err != nil {
 		return fmt.Errorf("prune API usage: %w", err)
 	}
 	return tx.Commit()
 }
 
-// Day returns the counts stored for one day.
-func (r *UsageRepo) Day(ctx context.Context, day string) ([]usage.Record, error) {
+// Since returns the counts stored for day and every later one.
+func (r *UsageRepo) Since(ctx context.Context, day string) ([]usage.Record, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT day, provider, account, service, calls, metrics FROM api_usage WHERE day = ?`, day)
+		`SELECT day, provider, account, service, calls, metrics FROM api_usage WHERE day >= ?`, day)
 	if err != nil {
 		return nil, fmt.Errorf("load API usage: %w", err)
 	}

@@ -50,7 +50,7 @@ func (p *Provider) ErrorLogs(ctx context.Context, account model.Account, r model
 	report, err := functionErrors(ctx, cloudwatchlogs.NewFromConfig(cfg), r, window)
 	var missing *types.ResourceNotFoundException
 	if errors.As(err, &missing) {
-		return report, errors.New("the function has no log group: it never ran, or may not write logs")
+		return report, provider.ErrNoLogs
 	}
 	if err != nil {
 		return report, errors.New(errSummary(err))
@@ -69,24 +69,19 @@ func functionErrors(ctx context.Context, client cloudwatchlogs.FilterLogEventsAP
 
 	var report model.LogReport
 	groups := map[string]*model.LogGroup{}
-	p := cloudwatchlogs.NewFilterLogEventsPaginator(client, &cloudwatchlogs.FilterLogEventsInput{
-		LogGroupName:  awssdk.String(group),
-		FilterPattern: awssdk.String(errorPattern),
-		StartTime:     awssdk.Int64(time.Now().Add(-window).UnixMilli()),
-		StartFromHead: awssdk.Bool(false), // newest first, so the limit drops the oldest
-	})
-	events := 0
-	for page := 0; p.HasMorePages(); page++ {
-		if page == maxLogPages || events >= maxLogEvents {
-			report.Partial = true
-			break
+	s := logScan{client: client, group: group}
+	now := time.Now()
+	var newer time.Duration // age of the end of the stretch being read
+	for _, age := range append(stretches(window), window) {
+		end := now.Add(-newer)
+		if newer > 0 {
+			end = end.Add(-time.Millisecond) // both ends are included
 		}
-		out, err := p.NextPage(ctx)
+		events, done, err := s.read(ctx, now.Add(-age), end)
 		if err != nil {
 			return report, err
 		}
-		events += len(out.Events)
-		for _, e := range out.Events {
+		for _, e := range events {
 			// In a log group several functions share, the stream names the
 			// function: 2026/12/19/orders[$LATEST]0123…
 			if shared && !strings.Contains(awssdk.ToString(e.LogStreamName), "/"+r.ID+"[") {
@@ -110,6 +105,16 @@ func functionErrors(ctx context.Context, client cloudwatchlogs.FilterLogEventsAP
 				g.Title, g.Sample, g.Last = title, sample(msg), at
 			}
 		}
+		if !done {
+			report.Partial = true
+			if n := len(events); n > 0 {
+				report.ReadBackTo = time.UnixMilli(awssdk.ToInt64(events[n-1].Timestamp))
+			} else if newer > 0 {
+				report.ReadBackTo = end
+			}
+			break
+		}
+		newer = age
 	}
 
 	for _, g := range groups {
@@ -126,6 +131,56 @@ func functionErrors(ctx context.Context, client cloudwatchlogs.FilterLogEventsAP
 		return a.Title < b.Title
 	})
 	return report, nil
+}
+
+// stretches splits a long window into parts read one after the other,
+// newest first, and returns the age at which each but the last starts.
+// Pages without matches do not say how far the search got, so when it stops
+// early the parts that were finished are all that is known to be read.
+func stretches(window time.Duration) []time.Duration {
+	var out []time.Duration
+	for _, age := range []time.Duration{24 * time.Hour, 3 * 24 * time.Hour} {
+		if age < window {
+			out = append(out, age)
+		}
+	}
+	return out
+}
+
+// logScan reads one log group within the limits of a single search.
+type logScan struct {
+	client        cloudwatchlogs.FilterLogEventsAPIClient
+	group         string
+	pages, events int
+}
+
+// read returns the matches between start and end, newest first, and
+// whether that is all of them.
+func (s *logScan) read(ctx context.Context, start, end time.Time) ([]types.FilteredLogEvent, bool, error) {
+	p := cloudwatchlogs.NewFilterLogEventsPaginator(s.client, &cloudwatchlogs.FilterLogEventsInput{
+		LogGroupName:  awssdk.String(s.group),
+		FilterPattern: awssdk.String(errorPattern),
+		StartTime:     awssdk.Int64(start.UnixMilli()),
+		EndTime:       awssdk.Int64(end.UnixMilli()),
+		StartFromHead: awssdk.Bool(false), // so the limits drop the oldest
+	})
+	var out []types.FilteredLogEvent
+	for p.HasMorePages() {
+		if s.pages >= maxLogPages || s.events >= maxLogEvents {
+			return out, false, nil
+		}
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			if s.pages > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return out, false, nil // what was read in time still counts
+			}
+			return out, false, err
+		}
+		s.pages++
+		s.events += len(page.Events)
+		out = append(out, page.Events...)
+	}
+	return out, true, nil
 }
 
 var (

@@ -145,3 +145,44 @@ func TestFunctionErrorsStopsAtEventLimit(t *testing.T) {
 		t.Errorf("made %d calls, partial = %v, errors = %d", f.calls, got.Partial, got.Errors)
 	}
 }
+
+func TestLongWindowSaysHowFarItRead(t *testing.T) {
+	// The first day needs two pages; the two days before never finish.
+	f := &emptyPages{unfinished: 2}
+	got, err := functionErrors(context.Background(), f, function("orders"), 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if age := time.Since(got.ReadBackTo); !got.Partial || age < 24*time.Hour || age > 25*time.Hour || f.calls != maxLogPages {
+		t.Errorf("partial = %v, read back %v after %d calls", got.Partial, age, f.calls)
+	}
+
+	f = &emptyPages{unfinished: 99}
+	got, _ = functionErrors(context.Background(), f, function("orders"), 7*24*time.Hour)
+	if got.Partial || f.stretch != 3 {
+		t.Errorf("partial = %v after %d stretches, want all 3", got.Partial, f.stretch)
+	}
+	if want := 7 * 24 * time.Hour; f.covered < want-time.Second || f.covered > want {
+		t.Errorf("the stretches cover %v, want %v", f.covered, want)
+	}
+}
+
+// emptyPages finds nothing: two pages for each stretch, except that the
+// unfinished one goes on forever.
+type emptyPages struct {
+	unfinished, stretch, calls int
+	covered                    time.Duration
+}
+
+func (f *emptyPages) FilterLogEvents(_ context.Context, in *cloudwatchlogs.FilterLogEventsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.FilterLogEventsOutput, error) {
+	f.calls++
+	if in.NextToken == nil {
+		f.stretch++
+		f.covered += time.Duration(awssdk.ToInt64(in.EndTime)-awssdk.ToInt64(in.StartTime)) * time.Millisecond
+	}
+	out := &cloudwatchlogs.FilterLogEventsOutput{}
+	if in.NextToken == nil || f.stretch == f.unfinished {
+		out.NextToken = awssdk.String(strings.Repeat("t", f.calls))
+	}
+	return out, nil
+}

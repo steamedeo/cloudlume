@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/steamedeo/cloudlume/internal/model"
 )
@@ -17,8 +18,9 @@ type Diagnoser interface {
 
 	// Diagnose asks the provider's monitoring service for current
 	// problems. It may cost money, so it is only called when the user asks
-	// to see problems. Metrics requested are taken from budget.
-	Diagnose(ctx context.Context, account model.Account, resources []model.Resource, budget *Budget) Diagnosis
+	// to see problems. Metrics cover the last window, and how many are
+	// requested is taken from budget.
+	Diagnose(ctx context.Context, account model.Account, resources []model.Resource, window time.Duration, budget *Budget) Diagnosis
 }
 
 // Diagnosis is the outcome of one Diagnose call.

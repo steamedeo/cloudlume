@@ -27,12 +27,12 @@ func (r *memRepo) Add(_ context.Context, records []Record) error {
 	return nil
 }
 
-func (r *memRepo) Day(_ context.Context, day string) ([]Record, error) {
+func (r *memRepo) Since(_ context.Context, day string) ([]Record, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []Record
 	for k, c := range r.rows {
-		if k.day == day {
+		if k.day >= day {
 			out = append(out, Record{k.day, k.provider, k.account, k.service, c.calls, c.metrics})
 		}
 	}
@@ -97,5 +97,29 @@ func TestCountStartsOverEachDay(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	if got := m.Today().Calls; got != 0 {
 		t.Errorf("%d calls carried over midnight", got)
+	}
+}
+
+func TestHistoryListsDaysNewestFirst(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.Local)
+	m := NewMeter(&memRepo{rows: map[key]count{}})
+	m.now = func() time.Time { return now }
+	for _, back := range []int{40, 3, 1} {
+		now = time.Date(2026, 12, 19-back, 12, 0, 0, 0, time.Local)
+		m.RecordCalls("aws", "prod", "Lambda", back, 0)
+	}
+	now = time.Date(2026, 12, 19, 12, 0, 0, 0, time.Local)
+	days, err := m.History(ctx, 30)
+	if err != nil || len(days) != 3 {
+		t.Fatalf("days = %+v, %v", days, err)
+	}
+	for i, want := range []struct {
+		day   string
+		calls int
+	}{{"2026-12-19", 0}, {"2026-12-18", 1}, {"2026-12-16", 3}} {
+		if days[i].Day != want.day || days[i].Calls != want.calls {
+			t.Errorf("day %d = %+v, want %+v", i, days[i], want)
+		}
 	}
 }

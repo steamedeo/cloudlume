@@ -76,7 +76,7 @@ func TestLogsOpenFromFunctionAndAreNotKept(t *testing.T) {
 
 	m, cmd = press(t, m, "t")
 	m = runAll(m, cmd)
-	if len(p.windows) != 2 || p.windows[0] != time.Hour || p.windows[1] != 24*time.Hour {
+	if len(p.windows) != 2 || p.windows[0] != time.Hour || p.windows[1] != 6*time.Hour {
 		t.Fatalf("windows read = %v", p.windows)
 	}
 

@@ -19,6 +19,7 @@ import (
 type sickProvider struct {
 	live  provider.Diagnosis
 	calls int
+	spans []time.Duration
 }
 
 func (p *sickProvider) Name() string                                      { return "aws" }
@@ -36,8 +37,9 @@ func (p *sickProvider) KnownProblems(rs []model.Resource, _ bool) []model.Proble
 	return nil
 }
 
-func (p *sickProvider) Diagnose(context.Context, model.Account, []model.Resource, *provider.Budget) provider.Diagnosis {
+func (p *sickProvider) Diagnose(_ context.Context, _ model.Account, _ []model.Resource, w time.Duration, _ *provider.Budget) provider.Diagnosis {
 	p.calls++
+	p.spans = append(p.spans, w)
 	return p.live
 }
 

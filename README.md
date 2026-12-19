@@ -93,7 +93,17 @@ are already known.
 | --- | --- |
 | Last scan (no extra calls) | Messages in dead-letter queues, failing or disabled Lambda triggers, failed or rolled back stacks, disabled rules or rules with no targets, unconfirmed SNS subscriptions, missing ECS tasks, unhealthy targets, failed load balancers and databases, links to a function or topic that does not exist |
 | CloudWatch alarms | Alarms that are firing, except those target tracking uses for scaling |
-| CloudWatch metrics | Lambda errors and throttles in the last hour |
+| CloudWatch metrics | Lambda errors and throttles |
+
+Alarms and metrics cover the last hour, or the time span chosen in Settings
+(up to 7 days). `t` switches it for as long as cloudlume runs.
+
+AWS counts a run as successful when the code catches an error and only logs
+it. To find those, press `o` in this view: it searches the logs of every
+Lambda function in the selected account (or all accounts) and lists the ones
+that logged errors. `Enter` shows a function's errors, and `Enter` again
+opens its page. It makes one or more calls per function, at most 500
+functions at a time, and stops when you close it or reach the daily limit.
 
 CloudWatch is only asked when you open this view. Results are reused for 10
 minutes; `r` checks again. AWS bills metrics at about $0.01 per 1,000, so
@@ -114,17 +124,19 @@ over.
 
 Settings has a limit for calls (20,000) and one for paid CloudWatch metrics
 (5,000, about $0.05), and shows which accounts and services make the most
-calls. Set a limit to 0 to remove it. Calls other tools make are not counted,
+calls. `Tab` in Settings opens the **API usage** tab: calls, paid metrics and
+estimated cost for each of the last 90 days, and which accounts and services
+made the selected day's calls. Set a limit to 0 to remove it. Calls other tools make are not counted,
 and the cost is an estimate, not your bill.
 
 ### Error logs
 
-Press `o` on a Lambda function's page to read the errors it logged in the last
-hour, or `t` for the last 24. Messages that only differ in ids and numbers are
+Press `o` on a Lambda function's page to read the errors it logged, over the
+same time span as the problems view; `t` switches it. Messages that only differ in ids and numbers are
 grouped with a count, and the latest one is shown in full.
 
-Logs are read only when you ask, newest first, up to a limit; "newest only"
-in the title means there was more. They can hold sensitive data, so they are
+Logs are read only when you ask, newest first, up to a limit; the title then
+says how far back it got. They can hold sensitive data, so they are
 never saved. cloudlume uses the basic log search, not Logs Insights, which is
 billed by the data it scans. The profile needs `logs:FilterLogEvents`.
 
@@ -173,7 +185,7 @@ go build -o cloudlume ./cmd/cloudlume
 | `PgUp`/`PgDn` (detail view) | Scroll |
 | `a` (detail view) | Add a relation by hand |
 | `d` (detail view) | Remove the selected manual relation |
-| `o` (Lambda detail view) | Show recent error logs; `t` switches between 1 and 24 hours |
+| `o` (Lambda detail view) | Show recent error logs; `t` switches the time span |
 | `/` | Fuzzy-filter resources in the current tab by name |
 | `f`/`Ctrl+F` | Search every account and category; `Enter` opens the result |
 | `c` | Show what changed since each account's previous scan |
@@ -185,7 +197,8 @@ go build -o cloudlume ./cmd/cloudlume
 | `0` | List the manual relations; `Enter` opens one, `d` removes it |
 | `Enter`/`→` on Settings | Open the settings area |
 | `0`-`9`, `Backspace` (settings) | Edit the daily limit under the cursor |
-| `Space` (settings) | Toggle the account or region under the cursor |
+| `Tab` (settings) | Switch between general settings and API usage per day |
+| `Space` (settings) | Toggle the account or region under the cursor, or change the look back |
 | `Enter` (settings) | Save; rescans what the change affects |
 | `Esc` (settings) | Discard unsaved changes |
 | `r` | Refresh: rescan every account (resources are scanned once at startup, then only on demand) |

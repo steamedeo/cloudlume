@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
@@ -17,6 +18,7 @@ const (
 	keyHiddenAccounts = "accounts.hidden"
 	keyDailyCalls     = "limits.daily_calls"
 	keyDailyMetrics   = "limits.daily_metrics"
+	keyLookBack       = "problems.look_back"
 )
 
 // SettingsRepo persists settings.Settings in the settings table. It
@@ -98,6 +100,7 @@ func encodeSettings(s settings.Settings) (map[string]string, error) {
 		keyHiddenAccounts: string(hidden),
 		keyDailyCalls:     strconv.Itoa(s.DailyCalls),
 		keyDailyMetrics:   strconv.Itoa(s.DailyMetrics),
+		keyLookBack:       s.LookBack.String(),
 	}, nil
 }
 
@@ -117,6 +120,12 @@ func decodeSetting(s *settings.Settings, key, value string) error {
 		if err := json.Unmarshal([]byte(value), &s.HiddenAccounts); err != nil {
 			return fmt.Errorf("decode %s: %w", keyHiddenAccounts, err)
 		}
+	case keyLookBack:
+		d, err := time.ParseDuration(value)
+		if err != nil {
+			return fmt.Errorf("decode %s: %w", key, err)
+		}
+		s.LookBack = d
 	case keyDailyCalls, keyDailyMetrics:
 		n, err := strconv.Atoi(value)
 		if err != nil {
