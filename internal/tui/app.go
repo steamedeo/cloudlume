@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 	"github.com/steamedeo/cloudlume/internal/settings"
 )
 
-const appVersion = "v0.5.0"
+const appVersion = "v0.6.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -41,6 +42,7 @@ const (
 	overlayChanges                 // what changed since each account's previous scan
 	overlayIssues                  // services that could not be read
 	overlayEntryPoints             // what can be reached from the internet
+	overlayProblems                // what is wrong right now (see problems.go)
 	overlayLink                    // adding manual relations (see linkeditor.go)
 )
 
@@ -69,17 +71,22 @@ type Model struct {
 	spinning     bool // the spinner tick loop is running
 	spinnerIndex int
 
-	accounts  []model.Account
-	statuses  map[string]*model.AccountStatus // key: account.Name
-	byAccount map[string][]model.Resource     // key: account.Name
-	issues    map[string][]string             // key: account.Name; services that failed in the last fetch
-	notes     map[string][]string             // key: account.Name; parts of the scope skipped on purpose
+	discovered []model.Account                 // every account found, hidden ones included
+	accounts   []model.Account                 // the ones shown and scanned
+	statuses   map[string]*model.AccountStatus // key: account.Name
+	byAccount  map[string][]model.Resource     // key: account.Name
+	issues     map[string][]string             // key: account.Name; services that failed in the last fetch
+	notes      map[string][]string             // key: account.Name; parts of the scope skipped on purpose
 
 	snapshots SnapshotStore             // nil: scans are not persisted
 	cached    map[string]bool           // accounts whose data is still the startup snapshot
 	pending   map[string]model.Snapshot // startup snapshots awaiting account discovery
 	diffs     map[string]*model.Diff    // key: account.Name; changes in its latest scan
 	marks     map[string]string         // resource key → "+" (new) or "~" (changed)
+
+	known        map[string][]model.Problem // key: account.Name; problems seen in its latest scan
+	diagnoses    map[string]diagnosis       // key: account.Name; its live checks
+	diagnosisGen int
 
 	linksRepo links.Repository // where manual relations are persisted
 	manual    []model.Edge     // the saved manual relations
@@ -169,6 +176,8 @@ func New(opts Options) Model {
 		pending:      map[string]model.Snapshot{},
 		diffs:        map[string]*model.Diff{},
 		marks:        map[string]string{},
+		known:        map[string][]model.Problem{},
+		diagnoses:    map[string]diagnosis{},
 		linksRepo:    opts.LinksRepo,
 		manual:       opts.Links,
 	}
@@ -262,13 +271,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleKey(msg)
 
 	case accountsMsg:
-		m.accounts = msg.accounts
+		m.discovered = msg.accounts
+		m.settingsPage.accounts = msg.accounts
 		m.accountsDiscovered = true
+		m.showAccounts()
 		if len(m.accounts) == 0 {
 			m.loadDone = true
-		}
-		for _, a := range m.accounts {
-			m.statuses[a.Name] = &model.AccountStatus{Account: a, Health: model.HealthWarn}
 		}
 		m.applyCached()
 		cmd := m.startFetchAll()
@@ -278,6 +286,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.finishFetch(msg.account.Name, msg.gen)
 		if msg.gen != m.scanGen {
 			return m, nil // started before the scan scope changed; a newer fetch is in flight
+		}
+		if !m.isShown(msg.account.Name) {
+			return m, nil // hidden while it was being fetched
 		}
 		st := m.statuses[msg.account.Name]
 		if st == nil {
@@ -334,6 +345,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case settingsSavedMsg:
 		return m.applySavedSettings(msg)
 
+	case diagnosisMsg:
+		m.applyDiagnosis(msg)
+		return m, nil
+
 	case linksChangedMsg:
 		return m.applyLinksChanged(msg), nil
 	}
@@ -341,8 +356,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // applySavedSettings handles the outcome of a settings save. On success
-// the new regions go to the providers and every account is rescanned
-// right away, rather than at the next tick.
+// the new scope applies right away: every account is rescanned when the
+// regions changed, otherwise only accounts that were just turned on.
 func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
 	p := &m.settingsPage
 	p.saving = false
@@ -351,16 +366,74 @@ func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
 		return m, nil
 	}
 
+	regionsChanged := !slices.Equal(m.settings.Normalized().Regions, msg.settings.Normalized().Regions)
 	m.settings = msg.settings
 	p.reset(m.settings)
+	added := m.showAccounts()
+	m.rebuildIndex()
+	m.clampCursor()
+
+	p.noticeKind = noticeOK
+	if !regionsChanged {
+		p.notice = "saved"
+		if n := len(added); n > 0 {
+			p.notice = fmt.Sprintf("saved · scanning %d %s", n, plural(n, "account", "accounts"))
+		}
+		cmd := m.startFetch(added)
+		return m, cmd
+	}
+
 	provider.ApplyRegions(m.providers, m.settings.Regions)
-
 	n := len(m.settings.Regions)
-	p.notice, p.noticeKind = fmt.Sprintf("saved · rescanning %d %s", n, plural(n, "region", "regions")), noticeOK
-
+	p.notice = fmt.Sprintf("saved · rescanning %d %s", n, plural(n, "region", "regions"))
 	m.scanGen++
-	cmd := m.startFetchAll()
+	m.diagnoses = map[string]diagnosis{} // they covered the old regions
+	cmd := m.startFetch(m.accounts)
 	return m, cmd
+}
+
+// showAccounts applies the hidden accounts setting: it drops everything
+// known about accounts that are now hidden, and returns the ones that were
+// not shown before. The sidebar selection stays on the same row.
+func (m *Model) showAccounts() []model.Account {
+	onSettings, selected := m.onSettings(), m.selectedAccountName()
+
+	m.accounts = nil
+	var added []model.Account
+	for _, a := range m.discovered {
+		if slices.Contains(m.settings.HiddenAccounts, a.Name) {
+			delete(m.statuses, a.Name)
+			delete(m.byAccount, a.Name)
+			delete(m.issues, a.Name)
+			delete(m.notes, a.Name)
+			delete(m.cached, a.Name)
+			delete(m.diffs, a.Name)
+			delete(m.diagnoses, a.Name)
+			continue
+		}
+		m.accounts = append(m.accounts, a)
+		if m.statuses[a.Name] == nil {
+			m.statuses[a.Name] = &model.AccountStatus{Account: a, Health: model.HealthWarn}
+			added = append(added, a)
+		}
+	}
+
+	switch {
+	case onSettings && m.loadDone:
+		m.sidebarIndex = m.settingsIndex()
+	default:
+		m.sidebarIndex = 0
+		for i, name := range m.sortedAccountNames() {
+			if selected != "" && name == selected {
+				m.sidebarIndex = i + 1
+			}
+		}
+	}
+	return added
+}
+
+func (m Model) isShown(account string) bool {
+	return slices.ContainsFunc(m.accounts, func(a model.Account) bool { return a.Name == account })
 }
 
 func plural(n int, one, many string) string {
@@ -412,6 +485,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "p":
 		m.openOverlay(overlayEntryPoints)
 		return m, nil
+	case "w":
+		// openProblems mutates m, so it must run before m is returned.
+		cmd := m.openProblems()
+		return m, cmd
 	}
 	if m.onSettings() && m.focus == focusTable {
 		if next, cmd, handled := m.handleSettingsKey(msg); handled {

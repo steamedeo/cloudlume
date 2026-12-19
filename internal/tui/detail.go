@@ -61,7 +61,7 @@ func (m Model) detailLines(r model.Resource, links []detailLink, width int) []de
 	if nameWidth < 4 {
 		nameWidth = 4
 	}
-	title := boldStyle.Render(truncate(r.Name, nameWidth)) + "  " + healthPill(r.Status, r.Health)
+	title := boldStyle.Render(truncate(r.Name, nameWidth)) + "  " + healthPill(statusLabel(r), r.Health)
 	switch m.marks[r.Key()] {
 	case "+":
 		title += "  " + lipgloss.NewStyle().Foreground(colGreen).Render("new since last scan")
@@ -99,6 +99,26 @@ func (m Model) detailLines(r model.Resource, links []detailLink, width int) []de
 		sort.Strings(keys)
 		for _, k := range keys {
 			field(k, r.Tags[k])
+		}
+	}
+
+	// Live problems only show once the
+	// problems view has checked for them.
+	var problems []model.Problem
+	for _, p := range m.accountProblems(r.Account) {
+		if p.Key == r.Key() {
+			problems = append(problems, p)
+		}
+	}
+	if len(problems) > 0 {
+		model.SortProblems(problems)
+		section(fmt.Sprintf("Problems (%d)", len(problems)))
+		for _, p := range problems {
+			mark, color := "! ", colAmber
+			if p.Severity == model.SeverityCritical {
+				mark, color = "✗ ", colRed
+			}
+			add(lipgloss.NewStyle().Foreground(color).Render(truncate(mark+p.Text, width)))
 		}
 	}
 

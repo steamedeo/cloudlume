@@ -62,6 +62,7 @@ func newSettingsTestModel(t *testing.T) (Model, *fakeProvider, *memRepo) {
 		SettingsRepo: repo,
 	})
 	m.accounts = []model.Account{{Provider: "fake", Name: "default", Region: "us-east-1"}}
+	m.discovered = m.accounts
 	m.statuses["default"] = &model.AccountStatus{
 		Account: m.accounts[0], Health: model.HealthOK, LastRefresh: time.Now(),
 	}
@@ -206,5 +207,109 @@ func TestSettingsViewFitsTerminalWidth(t *testing.T) {
 					size.w, size.h, i, w, size.w, line)
 			}
 		}
+	}
+}
+
+// accountsTestModel has two scanned accounts and its settings area open,
+// with the cursor on the first account.
+func accountsTestModel(t *testing.T) (Model, *memRepo) {
+	t.Helper()
+	repo := &memRepo{saved: settings.Default()}
+	m := New(Options{Providers: []provider.Provider{&fakeProvider{}}, Settings: settings.Default(), SettingsRepo: repo})
+	update := func(msg tea.Msg) {
+		res, _ := m.Update(msg)
+		m = res.(Model)
+	}
+	accounts := []model.Account{{Provider: "fake", Name: "dead"}, {Provider: "fake", Name: "prod"}}
+	update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	update(accountsMsg{accounts: accounts})
+	for _, a := range accounts {
+		update(resourcesMsg{account: a, fetchedAt: time.Now(), resources: []model.Resource{
+			{Provider: "fake", Account: a.Name, ARN: "arn:" + a.Name, Name: a.Name + "-fn", Category: model.CategoryNetwork},
+		}})
+	}
+	m, _ = press(t, m, "down", "down", "down", "enter")
+	return m, repo
+}
+
+// saveAndApply presses enter and applies the save, returning what it fetches.
+func saveAndApply(t *testing.T, m Model) (Model, tea.Cmd) {
+	t.Helper()
+	m, cmd := press(t, m, "enter")
+	if cmd == nil {
+		t.Fatalf("nothing was saved: %q", m.settingsPage.notice)
+	}
+	res, fetch := m.Update(cmd())
+	return res.(Model), fetch
+}
+
+func TestHidingAndShowingAnAccount(t *testing.T) {
+	m, repo := accountsTestModel(t)
+	gen := m.scanGen
+
+	m, _ = press(t, m, "space")
+	m, fetch := saveAndApply(t, m)
+	if !reflect.DeepEqual(repo.saved.HiddenAccounts, []string{"dead"}) {
+		t.Fatalf("saved hidden accounts = %v", repo.saved.HiddenAccounts)
+	}
+	if fetch != nil || m.scanGen != gen {
+		t.Fatal("hiding an account should not rescan the others")
+	}
+	if !m.onSettings() {
+		t.Fatal("the settings area should stay open though the sidebar got shorter")
+	}
+	if got := m.sortedAccountNames(); !reflect.DeepEqual(got, []string{"prod"}) || len(m.all) != 1 {
+		t.Fatalf("shown accounts = %v with %d resources", got, len(m.all))
+	}
+
+	// A fetch that was already running must not bring it back.
+	res, _ := m.Update(resourcesMsg{account: model.Account{Provider: "fake", Name: "dead"}, fetchedAt: time.Now(), gen: m.scanGen})
+	m = res.(Model)
+	if m.statuses["dead"] != nil {
+		t.Fatal("a late result brought the hidden account back")
+	}
+
+	m, _ = press(t, m, "space")
+	m, fetch = saveAndApply(t, m)
+	if len(repo.saved.HiddenAccounts) != 0 || len(m.accounts) != 2 {
+		t.Fatalf("the account should be shown again, hidden = %v", repo.saved.HiddenAccounts)
+	}
+	if fetch == nil || !m.isFetching("dead") || m.isFetching("prod") {
+		t.Fatal("only the account turned on should be scanned")
+	}
+}
+
+func TestHiddenAccountsAreNotScannedAtStartup(t *testing.T) {
+	m := New(Options{Providers: []provider.Provider{&fakeProvider{}},
+		Settings: settings.Settings{Regions: []string{"us-east-1"}, HiddenAccounts: []string{"dead", "removed-profile"}}})
+	res, _ := m.Update(accountsMsg{accounts: []model.Account{{Provider: "fake", Name: "dead"}, {Provider: "fake", Name: "prod"}}})
+	m = res.(Model)
+	if m.isFetching("dead") || !m.isFetching("prod") {
+		t.Fatalf("in flight = %v, want only prod", m.inFlight)
+	}
+	if m.settingsPage.dirty(m.settings) {
+		t.Fatal("a hidden profile that no longer exists is not an unsaved change")
+	}
+}
+
+func TestCannotHideEveryAccount(t *testing.T) {
+	m, repo := accountsTestModel(t)
+	m, _ = press(t, m, "space", "down", "space")
+	m, cmd := press(t, m, "enter")
+	if cmd != nil || repo.saves != 0 || m.settingsPage.noticeKind != noticeErr {
+		t.Fatal("hiding every account should be refused")
+	}
+}
+
+func TestSettingsShowsCursorRowInShortTerminal(t *testing.T) {
+	m, _ := accountsTestModel(t)
+	res, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 12})
+	m = res.(Model)
+	if !strings.Contains(plainView(m), "[x] dead") {
+		t.Fatalf("the first account should be visible:\n%s", plainView(m))
+	}
+	m, _ = press(t, m, "down", "down", "down", "down") // the last region
+	if !strings.Contains(plainView(m), "ap-southeast-2") {
+		t.Fatalf("the list should scroll to the cursor:\n%s", plainView(m))
 	}
 }

@@ -204,7 +204,19 @@ func (m Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.overlayCursor = maxInt(0, m.overlayCursor-1)
 	case "j":
 		m.overlayCursor = clampInt(m.overlayCursor+1, 0, maxInt(0, len(m.overlayItems)-1))
-	case "q", "c", "e", "p":
+	case "r":
+		if m.overlay == overlayProblems {
+			cmd := m.startDiagnosis(true)
+			return m, cmd
+		}
+	case "e":
+		// The problems view points here for what it could not check.
+		wasProblems := m.overlay == overlayProblems
+		m.closeOverlay()
+		if wasProblems {
+			m.openOverlay(overlayIssues)
+		}
+	case "q", "c", "p", "w":
 		m.closeOverlay()
 	}
 	return m, nil
@@ -248,11 +260,11 @@ func changeRow(mark string, r model.Resource, what string) string {
 
 func describeChange(c model.Change) string {
 	if len(c.Fields) == 1 && c.Fields[0] == "Status" {
-		return c.Before.Status + " → " + c.After.Status
+		return statusLabel(c.Before) + " → " + statusLabel(c.After)
 	}
 	s := strings.Join(c.Fields, ", ")
 	if c.Before.Status != c.After.Status {
-		s += " (" + c.Before.Status + " → " + c.After.Status + ")"
+		s += " (" + statusLabel(c.Before) + " → " + statusLabel(c.After) + ")"
 	}
 	return s
 }
@@ -290,6 +302,10 @@ func (m Model) renderOverlayMain(width, height int) string {
 		title = lipgloss.NewStyle().Background(colSky).Foreground(colBgPage).Bold(true).Width(innerWidth).
 			Render(truncate(fmt.Sprintf(" Search all accounts: %s▏", m.overlayQuery), innerWidth))
 		body = m.renderSearchResults(innerWidth, contentHeight)
+	case overlayProblems:
+		title = boldStyle.Render("Problems") +
+			dimStyle.Render(truncate(m.problemsStatus(), maxInt(0, innerWidth-len("Problems"))))
+		body = m.renderListItems(innerWidth, contentHeight, m.problemsEmpty())
 	case overlayLink:
 		title, body = m.renderLinkEditor(innerWidth, contentHeight)
 	case overlayChanges:

@@ -8,6 +8,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 )
 
@@ -24,6 +25,11 @@ type Settings struct {
 	// Regions is the set of regions resources are scanned in, for every
 	// account without an explicit per-profile override in cloudlume.yaml.
 	Regions []string
+
+	// HiddenAccounts are profiles neither shown nor scanned. Hidden ones
+	// are stored rather than shown ones, so a new profile shows up without
+	// having to be selected.
+	HiddenAccounts []string
 }
 
 // Default returns the settings used on first run, before anything is saved.
@@ -31,21 +37,26 @@ func Default() Settings {
 	return Settings{Regions: []string{DefaultRegion}}
 }
 
-// Normalized returns a copy with regions de-duplicated and sorted, so
+// Normalized returns a copy with every list de-duplicated and sorted, so
 // equal selections always compare and persist identically.
 func (s Settings) Normalized() Settings {
-	seen := make(map[string]bool, len(s.Regions))
-	regions := make([]string, 0, len(s.Regions))
-	for _, r := range s.Regions {
-		if r == "" || seen[r] {
+	s.Regions = normalized(s.Regions)
+	s.HiddenAccounts = normalized(s.HiddenAccounts)
+	return s
+}
+
+func normalized(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" || seen[v] {
 			continue
 		}
-		seen[r] = true
-		regions = append(regions, r)
+		seen[v] = true
+		out = append(out, v)
 	}
-	sort.Strings(regions)
-	s.Regions = regions
-	return s
+	sort.Strings(out)
+	return out
 }
 
 // Validate reports whether the settings can be saved.
@@ -58,16 +69,8 @@ func (s Settings) Validate() error {
 
 // Equal reports whether two settings hold the same values.
 func (s Settings) Equal(o Settings) bool {
-	a, b := s.Normalized().Regions, o.Normalized().Regions
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	a, b := s.Normalized(), o.Normalized()
+	return slices.Equal(a.Regions, b.Regions) && slices.Equal(a.HiddenAccounts, b.HiddenAccounts)
 }
 
 // Repository loads and saves Settings. Load returns Default() values for

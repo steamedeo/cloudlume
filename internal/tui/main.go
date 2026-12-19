@@ -323,7 +323,7 @@ func rowCells(r model.Resource, showAccount bool, mark string) []string {
 	if mark != "" {
 		name = mark + " " + name
 	}
-	cells = append(cells, r.Region, name, r.Type, r.Status)
+	cells = append(cells, r.Region, name, r.Type, statusLabel(r))
 	return cells
 }
 

@@ -13,6 +13,13 @@ import (
 	"github.com/steamedeo/cloudlume/internal/model"
 )
 
+// How a trigger's relation says where it was found. problems.go reads the
+// state back from it.
+const (
+	mappingVia     = "event source mapping"
+	mappingFailing = mappingVia + " (failing: "
+)
+
 func fetchLambda(ctx context.Context, s scope) ([]model.Resource, error) {
 	client := lambda.NewFromConfig(s.cfg)
 
@@ -48,9 +55,11 @@ func fetchLambda(ctx context.Context, s scope) ([]model.Resource, error) {
 			if !ok {
 				continue
 			}
-			via := "event source mapping"
+			via := mappingVia
 			if st := awssdk.ToString(m.State); st != "" && st != "Enabled" {
 				via += " (" + st + ")"
+			} else if res, failing := strings.CutPrefix(awssdk.ToString(m.LastProcessingResult), "PROBLEM: "); failing {
+				via = mappingFailing + res + ")"
 			}
 			relFrom(&resources[i].Relations, model.RelTriggers, awssdk.ToString(m.EventSourceArn), via)
 			if m.DestinationConfig != nil && m.DestinationConfig.OnFailure != nil {

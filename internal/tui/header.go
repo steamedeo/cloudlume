@@ -11,7 +11,6 @@ import (
 
 func (m Model) renderHeader() string {
 	wordmark := gradientText("cloudlume", hexSky, hexViolet, true)
-	tagline := lipgloss.NewStyle().Foreground(colDim).Background(colBgPage).Render(" · local cloud resources")
 
 	ok, warn, down := 0, 0, 0
 	for _, st := range m.statuses {
@@ -57,7 +56,7 @@ func (m Model) renderHeader() string {
 		synced = lipgloss.NewStyle().Foreground(colText).Background(colBgPage).Render(label)
 	}
 
-	left := wordmark + tagline
+	left := wordmark
 	right := status
 	if right != "" && synced != "" {
 		right += "  "
@@ -86,7 +85,7 @@ func (m Model) renderHeader() string {
 }
 
 func (m Model) renderFooter() string {
-	legend := "↑/↓ select   ←/→ panel   enter details   / filter   f search   p entry points   c changes   tab/0-9 category   r refresh   q quit"
+	legend := "↑/↓ select   ←/→ panel   enter details   / filter   f search   w problems   p entry points   c changes   tab/0-9 category   r refresh   q quit"
 	switch {
 	case m.overlay == overlaySearch:
 		legend = "type to search   ↑/↓ select   enter open   esc close"
@@ -94,6 +93,8 @@ func (m Model) renderFooter() string {
 		legend = "↑/↓ select   enter save   tab flip direction   esc back"
 	case m.overlay == overlayLink:
 		legend = "type to search   ↑/↓ select   space mark several   enter continue   tab flip direction   esc cancel"
+	case m.overlay == overlayProblems:
+		legend = "↑/↓ select   enter open   r check again   e unread services   esc close"
 	case m.overlay != overlayNone:
 		legend = "↑/↓ select   enter open   esc close"
 	case m.filtering:
@@ -103,7 +104,7 @@ func (m Model) renderFooter() string {
 	case m.onLinksTab() && m.focus == focusTable && !m.onSettings():
 		legend = "↑/↓ select   enter open   d remove relation   / filter   ←/→ panel   tab/0-9 category   r refresh   q quit"
 	case m.onSettings() && m.focus == focusTable:
-		legend = "↑/↓ move   space toggle   enter save & rescan   esc discard   ← accounts   q quit"
+		legend = "↑/↓ move   space toggle   enter save   esc discard   ← accounts   q quit"
 	case m.onSettings():
 		legend = "↑/↓ select   enter/→ open settings   r refresh   q quit"
 	}

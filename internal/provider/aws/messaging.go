@@ -117,6 +117,9 @@ func queueToResource(s scope, url string, attrs map[string]string) model.Resourc
 	return r
 }
 
+// unconfirmedLabel is only set on topics that have such subscriptions.
+const unconfirmedLabel = "Unconfirmed"
+
 // fetchTopics lists SNS topics and links each to its subscribers.
 func fetchTopics(ctx context.Context, s scope) ([]model.Resource, error) {
 	client := sns.NewFromConfig(s.cfg)
@@ -141,6 +144,7 @@ func fetchTopics(ctx context.Context, s scope) ([]model.Resource, error) {
 	}
 
 	protocols := make([]map[string]int, len(resources))
+	unconfirmed := make([]int, len(resources))
 	subs := sns.NewListSubscriptionsPaginator(client, &sns.ListSubscriptionsInput{})
 	for subs.HasMorePages() {
 		page, err := subs.NextPage(ctx)
@@ -157,6 +161,9 @@ func fetchTopics(ctx context.Context, s scope) ([]model.Resource, error) {
 				protocols[i] = map[string]int{}
 			}
 			protocols[i][proto]++
+			if awssdk.ToString(sub.SubscriptionArn) == "PendingConfirmation" {
+				unconfirmed[i]++
+			}
 			switch proto {
 			case "email", "email-json", "sms":
 				// People, not services: counted but not linked.
@@ -167,6 +174,10 @@ func fetchTopics(ctx context.Context, s scope) ([]model.Resource, error) {
 	}
 	for i := range resources {
 		resources[i].Details = []model.Detail{{Label: "Subscriptions", Value: countSummary(protocols[i])}}
+		if unconfirmed[i] > 0 {
+			resources[i].Details = append(resources[i].Details,
+				model.Detail{Label: unconfirmedLabel, Value: strconv.Itoa(unconfirmed[i])})
+		}
 	}
 	return resources, nil
 }

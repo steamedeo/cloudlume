@@ -52,7 +52,7 @@ type Resource struct {
 	ID        string
 	ARN       string // globally unique provider identifier, if the provider has one
 	Name      string
-	Status    string // raw provider status string, shown verbatim
+	Status    string // raw provider status string; the TUI normalizes its style
 	Health    Health
 	Details   []Detail          // ordered key/value pairs for the detail view
 	Tags      map[string]string // provider tags/labels, as set by the owner

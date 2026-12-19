@@ -46,6 +46,7 @@ func TestSaveThenLoadRoundTripsAcrossReopen(t *testing.T) {
 	}
 	// Overwrite once to exercise the upsert path.
 	want.Regions = append(want.Regions, "ap-southeast-2")
+	want.HiddenAccounts = []string{"sandbox"}
 	if err := db.Settings().Save(ctx, want); err != nil {
 		t.Fatalf("Save (update): %v", err)
 	}
@@ -62,6 +63,9 @@ func TestSaveThenLoadRoundTripsAcrossReopen(t *testing.T) {
 	wantRegions := []string{"ap-southeast-2", "eu-west-1", "us-east-1"}
 	if !reflect.DeepEqual(got.Regions, wantRegions) {
 		t.Fatalf("regions after reopen = %v, want %v", got.Regions, wantRegions)
+	}
+	if !reflect.DeepEqual(got.HiddenAccounts, want.HiddenAccounts) {
+		t.Fatalf("hidden accounts after reopen = %v, want %v", got.HiddenAccounts, want.HiddenAccounts)
 	}
 }
 

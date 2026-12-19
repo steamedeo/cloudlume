@@ -11,7 +11,10 @@ import (
 
 // Setting keys. One row per field keeps each setting independently
 // readable and lets new fields be added without a schema migration.
-const keyRegions = "scan.regions"
+const (
+	keyRegions        = "scan.regions"
+	keyHiddenAccounts = "accounts.hidden"
+)
 
 // SettingsRepo persists settings.Settings in the settings table. It
 // implements settings.Repository.
@@ -83,7 +86,11 @@ func encodeSettings(s settings.Settings) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode %s: %w", keyRegions, err)
 	}
-	return map[string]string{keyRegions: string(regions)}, nil
+	hidden, err := json.Marshal(s.HiddenAccounts)
+	if err != nil {
+		return nil, fmt.Errorf("encode %s: %w", keyHiddenAccounts, err)
+	}
+	return map[string]string{keyRegions: string(regions), keyHiddenAccounts: string(hidden)}, nil
 }
 
 // decodeSetting applies one stored key/value onto s. Unknown keys are
@@ -97,6 +104,10 @@ func decodeSetting(s *settings.Settings, key, value string) error {
 		}
 		if len(regions) > 0 {
 			s.Regions = regions
+		}
+	case keyHiddenAccounts:
+		if err := json.Unmarshal([]byte(value), &s.HiddenAccounts); err != nil {
+			return fmt.Errorf("decode %s: %w", keyHiddenAccounts, err)
 		}
 	}
 	return nil

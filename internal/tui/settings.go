@@ -16,12 +16,14 @@ import (
 
 // settingsPage is the state of the settings area: an editable draft of
 // the saved settings. Edits stay in the draft until saved, so toggling
-// several regions triggers one rescan instead of one per keypress.
+// several entries triggers one rescan instead of one per keypress.
 type settingsPage struct {
-	regions []model.Region  // every selectable region, in display order
-	draft   map[string]bool // region code -> selected
+	accounts []model.Account // every discovered account, hidden ones included
+	regions  []model.Region  // every selectable region, in display order
+	draft    map[string]bool // region code -> selected
+	hidden   map[string]bool // account name -> hidden; may name ones not discovered
 
-	cursor int
+	cursor int // index over accounts, then regions
 	saving bool
 
 	notice     string // last save outcome, shown on the status line
@@ -63,6 +65,10 @@ func (p *settingsPage) reset(saved settings.Settings) {
 	for _, code := range saved.Regions {
 		p.draft[code] = true
 	}
+	p.hidden = make(map[string]bool, len(saved.HiddenAccounts))
+	for _, name := range saved.HiddenAccounts {
+		p.hidden[name] = true
+	}
 }
 
 // draftSettings returns the draft as a Settings value.
@@ -73,7 +79,13 @@ func (p settingsPage) draftSettings() settings.Settings {
 			codes = append(codes, r.Code)
 		}
 	}
-	return settings.Settings{Regions: codes}.Normalized()
+	var hidden []string
+	for name, h := range p.hidden {
+		if h {
+			hidden = append(hidden, name)
+		}
+	}
+	return settings.Settings{Regions: codes, HiddenAccounts: hidden}.Normalized()
 }
 
 func (p settingsPage) dirty(saved settings.Settings) bool {
@@ -82,21 +94,29 @@ func (p settingsPage) dirty(saved settings.Settings) bool {
 
 func (p *settingsPage) moveCursor(delta int) {
 	p.cursor += delta
-	if p.cursor < 0 {
-		p.cursor = 0
-	}
-	if p.cursor > len(p.regions)-1 {
-		p.cursor = len(p.regions) - 1
-	}
+	p.cursor = clampInt(p.cursor, 0, maxInt(0, len(p.accounts)+len(p.regions)-1))
 }
 
 func (p *settingsPage) toggle() {
-	if p.cursor < 0 || p.cursor >= len(p.regions) {
-		return
+	if p.cursor < len(p.accounts) {
+		name := p.accounts[p.cursor].Name
+		p.hidden[name] = !p.hidden[name]
+	} else if i := p.cursor - len(p.accounts); i < len(p.regions) {
+		code := p.regions[i].Code
+		p.draft[code] = !p.draft[code]
 	}
-	code := p.regions[p.cursor].Code
-	p.draft[code] = !p.draft[code]
 	p.notice, p.noticeKind = "", noticeNone
+}
+
+// shownCount is how many discovered accounts the draft shows.
+func (p settingsPage) shownCount() int {
+	n := 0
+	for _, a := range p.accounts {
+		if !p.hidden[a.Name] {
+			n++
+		}
+	}
+	return n
 }
 
 // handleSettingsKey handles keys while the settings area has focus. It
@@ -146,6 +166,10 @@ func (m *Model) saveSettings() tea.Cmd {
 		p.notice, p.noticeKind = err.Error(), noticeErr
 		return nil
 	}
+	if len(p.accounts) > 0 && p.shownCount() == 0 {
+		p.notice, p.noticeKind = "select at least one account to show", noticeErr
+		return nil
+	}
 	p.saving = true
 	p.notice, p.noticeKind = "saving...", noticeNone
 	return saveSettingsCmd(m.settingsRepo, draft)
@@ -166,8 +190,9 @@ func saveSettingsCmd(repo settings.Repository, s settings.Settings) tea.Cmd {
 func (m Model) renderSettingsHeader(width int) string {
 	title := pill("Settings", colSky, true)
 
-	n := len(m.settingsPage.draftSettings().Regions)
-	right := dimStyle.Render(fmt.Sprintf("%d of %d regions selected", n, len(m.settingsPage.regions)))
+	p := m.settingsPage
+	right := dimStyle.Render(fmt.Sprintf("%d of %d accounts · %d of %d regions",
+		p.shownCount(), len(p.accounts), len(p.draftSettings().Regions), len(p.regions)))
 
 	gap := width - lipgloss.Width(title) - lipgloss.Width(right)
 	if gap < 1 {
@@ -176,78 +201,84 @@ func (m Model) renderSettingsHeader(width int) string {
 	return title + textStyle.Render(strings.Repeat(" ", gap)) + right
 }
 
-// renderSettingsBody renders the settings sections below the header.
+// renderSettingsBody renders the settings sections below the header as one
+// list, scrolled so the cursor stays visible.
 func (m Model) renderSettingsBody(width, height int) string {
-	lines := []string{
-		boldStyle.Render("Regions to scan"),
-		dimStyle.Render(truncate("Resources are scanned only in the selected regions, for every account.", width)),
-		dimStyle.Render(truncate("A per-profile regions override in cloudlume.yaml still takes precedence.", width)),
-		"",
+	p := m.settingsPage
+	var lines []string
+	cursorLine := 0
+	section := func(title string, help ...string) {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, boldStyle.Render(title))
+		for _, h := range help {
+			lines = append(lines, dimStyle.Render(truncate(h, width)))
+		}
+		lines = append(lines, "")
+	}
+	row := func(index int, checked bool, name, note string, noteColor lipgloss.Color) {
+		atCursor := m.focus == focusTable && index == p.cursor
+		if index == p.cursor {
+			cursorLine = len(lines)
+		}
+		lines = append(lines, checkboxRow(width, atCursor, checked, name, note, noteColor))
+	}
+
+	if len(p.accounts) > 0 {
+		section("Accounts", "Accounts left out are neither shown nor scanned.")
+		for i, a := range p.accounts {
+			note, color := "", colDim
+			if st := m.statuses[a.Name]; st != nil && st.Health == model.HealthDown {
+				note, color = "could not be scanned", colRed
+			} else if st != nil && !st.LastRefresh.IsZero() {
+				note = fmt.Sprintf("%d %s", st.ResourceCount, plural(st.ResourceCount, "resource", "resources"))
+			}
+			row(i, !p.hidden[a.Name], a.Name, note, color)
+		}
+	}
+	section("Regions to scan",
+		"Resources are scanned only in the selected regions, for every account.",
+		"A per-profile regions override in cloudlume.yaml still takes precedence.")
+	for i, r := range p.regions {
+		row(len(p.accounts)+i, p.draft[r.Code], r.Code, r.Name, colDim)
+	}
+	if len(p.regions) == 0 {
+		lines = append(lines, dimStyle.Render("  no region-scoped providers registered"))
 	}
 
 	// Reserve one blank line and the status line under the list.
-	listHeight := height - len(lines) - 2
-	if listHeight < 1 {
-		listHeight = 1
-	}
-	lines = append(lines, m.renderRegionList(width, listHeight)...)
-	lines = append(lines, "", m.renderSettingsStatus(width))
-
-	return strings.Join(lines, "\n")
+	listHeight := maxInt(1, height-2)
+	offset := maxInt(0, cursorLine-listHeight+1)
+	lines = lines[offset:minInt(len(lines), offset+listHeight)]
+	return strings.Join(append(lines, "", m.renderSettingsStatus(width)), "\n")
 }
 
-// renderRegionList renders the checkbox list, scrolled so the cursor
-// stays visible (same windowing as the resource table).
-func (m Model) renderRegionList(width, height int) []string {
-	p := m.settingsPage
-	if len(p.regions) == 0 {
-		return []string{dimStyle.Render("  no region-scoped providers registered")}
+// checkboxRow renders "[x] name  note", highlighted at the cursor.
+func checkboxRow(width int, atCursor, checked bool, name, note string, noteColor lipgloss.Color) string {
+	const nameWidth = 26
+	bg := colBgCard
+	if atCursor {
+		bg = colBgCardHi
 	}
+	base := lipgloss.NewStyle().Background(bg)
 
-	offset := 0
-	if len(p.regions) > height && p.cursor >= height {
-		offset = p.cursor - height + 1
+	box := base.Foreground(colDim).Render("[ ]")
+	if checked {
+		box = base.Foreground(colDim).Render("[") +
+			base.Foreground(colSky).Bold(true).Render("x") +
+			base.Foreground(colDim).Render("]")
 	}
-	end := offset + height
-	if end > len(p.regions) {
-		end = len(p.regions)
+	nameColor := colDim
+	if checked || atCursor {
+		nameColor = colText
 	}
-
-	const codeWidth = 16
-	focused := m.focus == focusTable
-	var out []string
-	for i := offset; i < end; i++ {
-		r := p.regions[i]
-		selected := p.draft[r.Code]
-		atCursor := focused && i == p.cursor
-
-		bg := colBgCard
-		if atCursor {
-			bg = colBgCardHi
-		}
-		base := lipgloss.NewStyle().Background(bg)
-
-		box := base.Foreground(colDim).Render("[ ]")
-		if selected {
-			box = base.Foreground(colDim).Render("[") +
-				base.Foreground(colSky).Bold(true).Render("x") +
-				base.Foreground(colDim).Render("]")
-		}
-
-		codeColor := colDim
-		if selected || atCursor {
-			codeColor = colText
-		}
-		code := base.Foreground(codeColor).Bold(atCursor).Width(codeWidth).
-			Render(truncate(r.Code, codeWidth))
-
-		nameWidth := width - lipgloss.Width(box) - 1 - codeWidth
-		name := base.Foreground(colDim).Render(truncate(r.Name, max(nameWidth, 0)))
-
-		line := box + base.Render(" ") + code + name
-		out = append(out, padLine(line, width, bg))
-	}
-	return out
+	w := minInt(nameWidth, maxInt(1, width-lipgloss.Width(box)-1))
+	label := base.Foreground(nameColor).Bold(atCursor).Width(w).Render(truncate(name, w-1))
+	noteWidth := width - lipgloss.Width(box) - 1 - w
+	line := box + base.Render(" ") + label +
+		base.Foreground(noteColor).Render(truncate(note, maxInt(0, noteWidth)))
+	return padLine(line, width, bg)
 }
 
 func (m Model) renderSettingsStatus(width int) string {
@@ -259,10 +290,10 @@ func (m Model) renderSettingsStatus(width int) string {
 		return lipgloss.NewStyle().Foreground(colGreen).Background(colBgCard).Render(truncate(p.notice, width))
 	case p.dirty(m.settings):
 		return lipgloss.NewStyle().Foreground(colAmber).Background(colBgCard).
-			Render(truncate("unsaved changes · enter to save and rescan · esc to discard", width))
+			Render(truncate("unsaved changes · enter to save · esc to discard", width))
 	case p.notice != "":
 		return dimStyle.Render(truncate(p.notice, width))
 	default:
-		return dimStyle.Render(truncate("space to toggle a region · enter to save", width))
+		return dimStyle.Render(truncate("space to toggle · enter to save", width))
 	}
 }

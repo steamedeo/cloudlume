@@ -4,6 +4,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/steamedeo/cloudlume/internal/model"
 )
 
 // spinnerFrames animate in-flight fetches. Braille cells are one column
@@ -41,8 +43,13 @@ func (m Model) spinnerFrame() string {
 // generation (a settings change) don't count: their results will be
 // dropped, so those accounts are fetched again.
 func (m *Model) startFetchAll() tea.Cmd {
+	return m.startFetch(m.accounts)
+}
+
+// startFetch is startFetchAll for some of the accounts.
+func (m *Model) startFetch(accounts []model.Account) tea.Cmd {
 	var cmds []tea.Cmd
-	for _, a := range m.accounts {
+	for _, a := range accounts {
 		if gen, ok := m.inFlight[a.Name]; ok && gen == m.scanGen {
 			continue
 		}

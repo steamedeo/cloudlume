@@ -2,6 +2,7 @@ package tui
 
 import (
 	"github.com/steamedeo/cloudlume/internal/model"
+	"github.com/steamedeo/cloudlume/internal/provider"
 )
 
 // applyCached shows the last saved snapshot of every discovered account
@@ -41,6 +42,15 @@ func (m *Model) rebuildIndex() {
 	}
 	m.all = all
 	m.graph = model.BuildGraph(all, m.manual...)
+
+	m.known = map[string][]model.Problem{}
+	for _, a := range m.accounts {
+		if d := provider.DiagnoserFor(m.providers, a.Provider); d != nil {
+			complete := !m.cached[a.Name] && len(m.issues[a.Name]) == 0
+			m.known[a.Name] = d.KnownProblems(m.byAccount[a.Name], complete)
+		}
+	}
+	m.refreshProblems()
 
 	m.marks = map[string]string{}
 	for _, d := range m.diffs {

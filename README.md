@@ -83,6 +83,26 @@ them. If a scan later finds the same relation, it is shown once, as detected.
 
 The **Manual** tab (`0`) lists every manual relation of the selected account.
 
+### Problems
+
+Press `w` to see what is wrong in the selected account (or all accounts),
+worst first. `Enter` opens the resource.
+
+| Checked | Reported |
+| --- | --- |
+| Last scan (no extra calls) | Messages in dead-letter queues, failing or disabled Lambda triggers, failed or rolled back stacks, disabled rules or rules with no targets, unconfirmed SNS subscriptions, missing ECS tasks, unhealthy targets, failed load balancers and databases, links to a function or topic that does not exist |
+| CloudWatch alarms | Alarms that are firing, except those target tracking uses for scaling |
+| CloudWatch metrics | Lambda errors and throttles in the last hour |
+
+CloudWatch is only asked when you open this view. Results are reused for 10
+minutes; `r` checks again. AWS bills metrics at about $0.01 per 1,000, so
+only functions that ran recently are read, at most 5,000 metrics per check,
+and the view shows how many were read. Anything that could not be checked is
+listed under "Not checked".
+
+The profile needs `cloudwatch:DescribeAlarms`, `cloudwatch:ListMetrics` and
+`cloudwatch:GetMetricData` (all in `ReadOnlyAccess`).
+
 ### Entry points
 
 Press `p` for the internet-facing entry points of the selected account
@@ -132,13 +152,14 @@ go build -o cloudlume ./cmd/cloudlume
 | `f`/`Ctrl+F` | Search every account and category; `Enter` opens the result |
 | `c` | Show what changed since each account's previous scan |
 | `e` | Show the services that could not be read |
+| `w` | Show what is wrong right now; `r` checks CloudWatch again |
 | `p` | Show the internet-facing entry points |
 | `Esc` | Close the detail view, or clear the active filter |
 | `Tab`/`Shift+Tab`, `1`-`9` | Switch resource category |
 | `0` | List the manual relations; `Enter` opens one, `d` removes it |
 | `Enter`/`→` on Settings | Open the settings area |
-| `Space` (settings) | Toggle the region under the cursor |
-| `Enter` (settings) | Save and rescan every account in the selected regions |
+| `Space` (settings) | Toggle the account or region under the cursor |
+| `Enter` (settings) | Save; rescans what the change affects |
 | `Esc` (settings) | Discard unsaved changes |
 | `r` | Refresh: rescan every account (resources are scanned once at startup, then only on demand) |
 | `q`/`Ctrl+C` | Quit |
@@ -146,8 +167,9 @@ go build -o cloudlume ./cmd/cloudlume
 ### Settings
 
 The **Settings** entry at the bottom of the sidebar opens the settings
-area. Choose which AWS regions to scan there. Only `us-east-1` is selected
-until you change it. Settings are stored in a local SQLite database:
+area. Choose which accounts to show and which AWS regions to scan there.
+Every account is shown, including profiles added later, until you turn it
+off; only `us-east-1` is selected until you change it. Settings are stored in a local SQLite database:
 
 | OS | Location |
 | --- | --- |
