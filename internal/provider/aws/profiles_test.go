@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
+
+	"github.com/steamedeo/cloudlume/internal/config"
 )
 
 func writeTempFile(t *testing.T, dir, name, content string) string {
@@ -62,5 +64,67 @@ aws_access_key_id = x
 		if got[i] != want[i] {
 			t.Fatalf("got %v, want %v", got, want)
 		}
+	}
+}
+
+// A leftover key in the credentials file must not win over an SSO login,
+// while a profile without SSO keeps using its key.
+func TestSSOLoginWinsOverStaticKey(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", writeTempFile(t, dir, "config", `
+[profile corp]
+sso_session = corp
+sso_account_id = 111122223333
+sso_role_name = Reader
+
+[profile keys]
+region = eu-west-1
+
+[profile assumes]
+role_arn = arn:aws:iam::111122223333:role/x
+source_profile = keys
+sso_account_id = 111122223333
+sso_role_name = Reader
+
+[sso-session corp]
+sso_start_url = https://example.awsapps.com/start
+sso_region = eu-west-1
+`))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", writeTempFile(t, dir, "credentials", `
+[corp]
+aws_access_key_id = stale
+aws_secret_access_key = stale
+
+[keys]
+aws_access_key_id = current
+aws_secret_access_key = current
+`))
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+
+	for profile, want := range map[string]bool{"corp": true, "keys": false, "assumes": false, "missing": false} {
+		if got := signsInWithSSO(profile); got != want {
+			t.Errorf("signsInWithSSO(%q) = %v, want %v", profile, got, want)
+		}
+	}
+
+	p := New(config.Config{})
+	cfg, err := p.loadConfig(t.Context(), "corp", "eu-west-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nobody is logged in here, so the SSO provider has to fail; the stale
+	// key would have been returned without an error.
+	if creds, err := cfg.Credentials.Retrieve(t.Context()); err == nil {
+		t.Errorf("corp used %q, want the SSO login", creds.Source)
+	}
+
+	cfg, err = p.loadConfig(t.Context(), "keys", "eu-west-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := cfg.Credentials.Retrieve(t.Context())
+	if err != nil || creds.AccessKeyID != "current" {
+		t.Errorf("keys: got %q, %v; want its own key", creds.AccessKeyID, err)
 	}
 }

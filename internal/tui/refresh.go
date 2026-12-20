@@ -49,6 +49,16 @@ func (m *Model) scan(accounts []model.Account) tea.Cmd {
 	return cmd
 }
 
+// autoScan scans accounts because something changed, not because the user
+// asked to. It does nothing when scanning is left to the refresh key.
+func (m *Model) autoScan(accounts []model.Account) tea.Cmd {
+	if m.settings.ManualScan {
+		m.markNotScanned()
+		return nil
+	}
+	return m.scan(accounts)
+}
+
 // startFetch starts a fetch for every one of accounts that doesn't already
 // have one in flight under the current scan generation. Skipping those
 // keeps `r` mashing from stacking duplicate API calls. Fetches from an
@@ -107,4 +117,16 @@ func (m Model) lastSynced() time.Time {
 		}
 	}
 	return latest
+}
+
+// neverScanned reports whether nothing is known about the selected account
+// (or any account), and no scan is running that would change that.
+func (m Model) neverScanned() bool {
+	selected := m.selectedAccountName()
+	for name, st := range m.statuses {
+		if (selected == "" || name == selected) && (!st.LastRefresh.IsZero() || m.isFetching(name)) {
+			return false
+		}
+	}
+	return len(m.accounts) > 0
 }

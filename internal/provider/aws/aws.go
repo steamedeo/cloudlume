@@ -107,6 +107,12 @@ func (p *Provider) loadConfig(ctx context.Context, profile, region string) (awss
 		awsconfig.WithRetryMode(awssdk.RetryModeAdaptive),
 		awsconfig.WithRetryMaxAttempts(8),
 	}
+	if signsInWithSSO(profile) {
+		// The SDK prefers a static key of the same name in the credentials
+		// file, often a leftover; the AWS CLI prefers the SSO login. Do as
+		// the CLI does: an empty list means no credentials file at all.
+		opts = append(opts, awsconfig.WithSharedCredentialsFiles([]string{}))
+	}
 	p.mu.RLock()
 	rec := p.recorder
 	p.mu.RUnlock()

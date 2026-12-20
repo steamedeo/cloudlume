@@ -198,10 +198,10 @@ go build -o cloudlume ./cmd/cloudlume
 | `Enter`/`→` on Settings | Open the settings area |
 | `0`-`9`, `Backspace` (settings) | Edit the daily limit under the cursor |
 | `Tab` (settings) | Switch between general settings and API usage per day |
-| `Space` (settings) | Toggle the account or region under the cursor, or change the look back |
+| `Space` (settings) | Toggle the account, region or startup scan under the cursor, or change the look back |
 | `Enter` (settings) | Save; rescans what the change affects |
 | `Esc` (settings) | Discard unsaved changes |
-| `r` | Refresh: rescan every account (resources are scanned once at startup, then only on demand) |
+| `r` | Refresh: rescan every account (resources are scanned once at startup, unless turned off in Settings, then only on demand) |
 | `q`/`Ctrl+C` | Quit |
 
 ### Settings
@@ -216,6 +216,10 @@ off; only `us-east-1` is selected until you change it. Settings are stored in a 
 | Windows | `%AppData%\cloudlume\cloudlume.db` |
 | macOS | `~/Library/Application Support/cloudlume/cloudlume.db` |
 | Linux | `$XDG_CONFIG_HOME/cloudlume/cloudlume.db` (`~/.config/...`) |
+
+Turn off **Scan at startup** to scan only when you press `r`. cloudlume then
+opens with the last saved scan, with its date in the header, and changing
+accounts or regions waits for the next `r` too.
 
 The same database keeps the last 20 scans of each account: resources,
 tags and relations. Scans are only compared when they cover the same

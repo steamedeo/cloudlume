@@ -30,9 +30,11 @@ type settingsPage struct {
 	limits [2]int
 	// lookBack is how far back problems and error logs go.
 	lookBack time.Duration
-	typing   bool // digits extend the limit at the cursor instead of replacing it
+	// manualScan leaves scanning to the refresh key.
+	manualScan bool
+	typing     bool // digits extend the limit at the cursor instead of replacing it
 
-	cursor int // index over accounts, limits, lookBack, then regions
+	cursor int // index over accounts, limits, lookBack, scan at startup, then regions
 	saving bool
 
 	notice     string // last save outcome, shown on the status line
@@ -76,6 +78,7 @@ func (p *settingsPage) reset(saved settings.Settings) {
 	}
 	p.limits, p.typing = [2]int{saved.DailyCalls, saved.DailyMetrics}, false
 	p.lookBack = saved.Normalized().LookBack
+	p.manualScan = saved.ManualScan
 	p.hidden = make(map[string]bool, len(saved.HiddenAccounts))
 	for _, name := range saved.HiddenAccounts {
 		p.hidden[name] = true
@@ -99,7 +102,7 @@ func (p settingsPage) draftSettings() settings.Settings {
 	return settings.Settings{
 		Regions: codes, HiddenAccounts: hidden,
 		DailyCalls: p.limits[0], DailyMetrics: p.limits[1],
-		LookBack: p.lookBack,
+		LookBack: p.lookBack, ManualScan: p.manualScan,
 	}.Normalized()
 }
 
@@ -113,9 +116,10 @@ func (p *settingsPage) moveCursor(delta int) {
 	p.typing = false
 }
 
-// lookBackRow and firstRegion are cursor positions.
+// lookBackRow, startupRow and firstRegion are cursor positions.
 func (p settingsPage) lookBackRow() int { return len(p.accounts) + len(p.limits) }
-func (p settingsPage) firstRegion() int { return p.lookBackRow() + 1 }
+func (p settingsPage) startupRow() int  { return p.lookBackRow() + 1 }
+func (p settingsPage) firstRegion() int { return p.startupRow() + 1 }
 
 // limitAtCursor is the limit being edited, or nil on any other row.
 func (p *settingsPage) limitAtCursor() *int {
@@ -154,6 +158,8 @@ func (p *settingsPage) toggle() {
 		p.hidden[name] = !p.hidden[name]
 	} else if p.cursor == p.lookBackRow() {
 		p.lookBack = nextWindow(p.lookBack)
+	} else if p.cursor == p.startupRow() {
+		p.manualScan = !p.manualScan
 	} else if i := p.cursor - p.firstRegion(); i >= 0 && i < len(p.regions) {
 		code := p.regions[i].Code
 		p.draft[code] = !p.draft[code]
@@ -341,6 +347,8 @@ func (m Model) renderSettingsBody(width, height int) string {
 	}
 	lines = append(lines, valueRow(width, m.focus == focusTable && p.cursor == p.lookBackRow(),
 		model.Span(p.lookBack), "Look back", "", colDim))
+	section("Scanning", "When off, startup shows the last saved scan and only r scans.")
+	row(p.startupRow(), !p.manualScan, "Scan at startup", "", colDim)
 	section("Regions to scan",
 		"Resources are scanned only in the selected regions, for every account.",
 		"A per-profile regions override in cloudlume.yaml still takes precedence.")

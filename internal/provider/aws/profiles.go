@@ -53,6 +53,25 @@ func discoverProfiles() []string {
 	return profiles
 }
 
+// signsInWithSSO reports whether the config file sets profile up to log in
+// through IAM Identity Center. A profile that assumes a role is left out:
+// the profile it starts from may be in the credentials file.
+func signsInWithSSO(profile string) bool {
+	f, err := ini.Load(configFilePath())
+	if err != nil {
+		return false
+	}
+	name := "profile " + profile
+	if profile == "default" && !f.HasSection(name) {
+		name = profile
+	}
+	section, err := f.GetSection(name)
+	if err != nil {
+		return false
+	}
+	return section.HasKey("sso_account_id") && section.HasKey("sso_role_name") && !section.HasKey("role_arn")
+}
+
 // configFilePath returns the shared config file to read, honoring
 // AWS_CONFIG_FILE the same way the AWS CLI/SDK does (as a full override of
 // the default location, not an addition to it).

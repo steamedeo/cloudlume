@@ -50,6 +50,7 @@ func TestSaveThenLoadRoundTripsAcrossReopen(t *testing.T) {
 	want.HiddenAccounts = []string{"sandbox"}
 	want.DailyCalls, want.DailyMetrics = 123, 0
 	want.LookBack = 72 * time.Hour
+	want.ManualScan = true
 	if err := db.Settings().Save(ctx, want); err != nil {
 		t.Fatalf("Save (update): %v", err)
 	}
@@ -69,6 +70,9 @@ func TestSaveThenLoadRoundTripsAcrossReopen(t *testing.T) {
 	}
 	if got.LookBack != want.LookBack {
 		t.Fatalf("look back after reopen = %v, want %v", got.LookBack, want.LookBack)
+	}
+	if !got.ManualScan {
+		t.Fatal("manual scan was lost after reopen")
 	}
 	if got.DailyCalls != 123 || got.DailyMetrics != 0 {
 		t.Fatalf("limits after reopen = %d, %d: a removed limit must not turn into the default", got.DailyCalls, got.DailyMetrics)

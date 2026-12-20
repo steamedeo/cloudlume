@@ -17,7 +17,7 @@ import (
 	"github.com/steamedeo/cloudlume/internal/usage"
 )
 
-const appVersion = "v0.9.1"
+const appVersion = "v0.10.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -207,7 +207,8 @@ func New(opts Options) Model {
 	return m
 }
 
-// Init discovers accounts, whose arrival triggers the one automatic scan.
+// Init discovers accounts, whose arrival triggers the one automatic scan,
+// unless it is turned off in the settings.
 // After that, resources are only refetched on demand: the r key, or a
 // settings save that changes the scan scope.
 func (m Model) Init() tea.Cmd {
@@ -299,8 +300,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loadDone = true
 		}
 		m.applyCached()
-		cmd := m.scan(m.accounts)
-		if m.blocked != nil {
+		cmd := m.autoScan(m.accounts)
+		if m.blocked != nil || m.settings.ManualScan {
 			m.loadDone = true // there is no scan to wait for
 		}
 		return m, cmd
@@ -308,7 +309,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case resourcesMsg:
 		m.finishFetch(msg.account.Name, msg.gen)
 		if msg.gen != m.scanGen {
-			return m, nil // started before the scan scope changed; a newer fetch is in flight
+			// Started before the scan scope changed. A newer fetch is in
+			// flight, unless scanning is manual.
+			m.markNotScanned()
+			return m, nil
 		}
 		if !m.isShown(msg.account.Name) {
 			return m, nil // hidden while it was being fetched
@@ -392,7 +396,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // applySavedSettings handles the outcome of a settings save. On success
 // the new scope applies right away: every account is rescanned when the
-// regions changed, otherwise only accounts that were just turned on.
+// regions changed, otherwise only accounts that were just turned on. With
+// manual scanning it applies to the next refresh instead.
 func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
 	p := &m.settingsPage
 	p.saving = false
@@ -417,9 +422,12 @@ func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
 		if n := len(added); n > 0 {
 			p.notice = fmt.Sprintf("saved · scanning %d %s", n, plural(n, "account", "accounts"))
 		}
-		cmd := m.scan(added)
-		if m.blocked != nil {
+		cmd := m.autoScan(added)
+		switch {
+		case m.blocked != nil:
 			p.notice = "saved"
+		case m.settings.ManualScan && len(added) > 0:
+			p.notice = "saved · press r to scan"
 		}
 		return m, cmd
 	}
@@ -429,8 +437,8 @@ func (m Model) applySavedSettings(msg settingsSavedMsg) (Model, tea.Cmd) {
 	p.notice = fmt.Sprintf("saved · rescanning %d %s", n, plural(n, "region", "regions"))
 	m.scanGen++
 	m.diagnoses = map[string]diagnosis{} // they covered the old regions
-	cmd := m.scan(m.accounts)
-	if m.blocked != nil {
+	cmd := m.autoScan(m.accounts)
+	if m.blocked != nil || m.settings.ManualScan {
 		p.notice = "saved · press r to rescan"
 	}
 	return m, cmd

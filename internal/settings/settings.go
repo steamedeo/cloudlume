@@ -40,6 +40,10 @@ type Settings struct {
 	// LookBack is how far back problems and error logs go: one of
 	// LookBacks.
 	LookBack time.Duration
+
+	// ManualScan turns off every scan the user did not ask for with the
+	// refresh key: at startup and after a settings change.
+	ManualScan bool
 }
 
 // DefaultLookBack is the quickest and cheapest choice.
@@ -107,7 +111,7 @@ func (s Settings) Equal(o Settings) bool {
 	a, b := s.Normalized(), o.Normalized()
 	return slices.Equal(a.Regions, b.Regions) && slices.Equal(a.HiddenAccounts, b.HiddenAccounts) &&
 		a.DailyCalls == b.DailyCalls && a.DailyMetrics == b.DailyMetrics &&
-		a.LookBack == b.LookBack
+		a.LookBack == b.LookBack && a.ManualScan == b.ManualScan
 }
 
 // Repository loads and saves Settings. Load returns Default() values for

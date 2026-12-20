@@ -222,6 +222,8 @@ func (m Model) renderTable(resources []model.Resource, width, height int, showAc
 		msg := "  no resources in this category yet"
 		if m.filterQuery != "" {
 			msg = fmt.Sprintf("  no resources match \"%s\"", m.filterQuery)
+		} else if m.neverScanned() {
+			msg = "  not scanned yet · press r to scan"
 		}
 		b.WriteString(dimStyle.Render(msg))
 		return b.String()

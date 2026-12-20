@@ -19,6 +19,7 @@ const (
 	keyDailyCalls     = "limits.daily_calls"
 	keyDailyMetrics   = "limits.daily_metrics"
 	keyLookBack       = "problems.look_back"
+	keyManualScan     = "scan.manual"
 )
 
 // SettingsRepo persists settings.Settings in the settings table. It
@@ -101,6 +102,7 @@ func encodeSettings(s settings.Settings) (map[string]string, error) {
 		keyDailyCalls:     strconv.Itoa(s.DailyCalls),
 		keyDailyMetrics:   strconv.Itoa(s.DailyMetrics),
 		keyLookBack:       s.LookBack.String(),
+		keyManualScan:     strconv.FormatBool(s.ManualScan),
 	}, nil
 }
 
@@ -126,6 +128,12 @@ func decodeSetting(s *settings.Settings, key, value string) error {
 			return fmt.Errorf("decode %s: %w", key, err)
 		}
 		s.LookBack = d
+	case keyManualScan:
+		manual, err := strconv.ParseBool(value)
+		if err != nil {
+			return fmt.Errorf("decode %s: %w", key, err)
+		}
+		s.ManualScan = manual
 	case keyDailyCalls, keyDailyMetrics:
 		n, err := strconv.Atoi(value)
 		if err != nil {
