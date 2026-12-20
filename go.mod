@@ -5,6 +5,7 @@ go 1.25.2
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.3
+	github.com/aws/aws-sdk-go-v2/credentials v1.20.3
 	github.com/aws/aws-sdk-go-v2/service/apigateway v1.53.3
 	github.com/aws/aws-sdk-go-v2/service/apigatewayv2 v1.46.12
 	github.com/aws/aws-sdk-go-v2/service/cloudformation v1.87.1
@@ -27,6 +28,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sfn v1.53.3
 	github.com/aws/aws-sdk-go-v2/service/sns v1.48.3
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.3
+	github.com/aws/aws-sdk-go-v2/service/sso v1.37.0
+	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.42.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0
 	github.com/aws/smithy-go v1.31.2
 	github.com/charmbracelet/bubbletea v1.3.10
@@ -41,7 +44,6 @@ require (
 
 require (
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 // indirect
-	github.com/aws/aws-sdk-go-v2/credentials v1.20.3 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.19.2 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 // indirect
@@ -52,8 +54,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.15 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/signin v1.9.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/sso v1.37.0 // indirect
-	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.42.0 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/charmbracelet/colorprofile v0.4.1 // indirect
 	github.com/charmbracelet/x/cellbuf v0.0.15 // indirect

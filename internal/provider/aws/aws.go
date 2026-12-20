@@ -146,6 +146,9 @@ func (p *Provider) FetchResources(ctx context.Context, account model.Account) ([
 		return nil, fmt.Errorf("%s: %w", account.Name, err)
 	}
 	accountID, err := callerAccountID(ctx, baseCfg)
+	if loginExpired(err) {
+		return nil, fmt.Errorf("%s: %w", account.Name, provider.ErrLoginExpired)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: resolve identity: %s", account.Name, errSummary(err))
 	}

@@ -48,7 +48,7 @@ func TestManualScanStartsFromSavedData(t *testing.T) {
 		t.Fatalf("an account without data should say how to get it:\n%s", view)
 	}
 
-	m, cmd = press(t, m, "r")
+	m, cmd = press(t, m, "k", "r") // from All Accounts
 	if cmd == nil || !m.isFetching("dev") || !m.isFetching("prod") {
 		t.Fatal("r should still scan every account")
 	}

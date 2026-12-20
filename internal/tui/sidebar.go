@@ -109,7 +109,10 @@ func (m Model) sidebarRow(name string, health model.Health, count int, selected,
 	inner := sidebarWidth - cardPaddingX // usable width inside the card's padding
 	const indicatorWidth = 2             // "▎ "
 
-	countRaw := fmt.Sprintf("%d", count)
+	countRaw, countColor := fmt.Sprintf("%d", count), colDim
+	if m.needsLogin[name] && !fetching {
+		countRaw, countColor = "login", colAmber
+	}
 	nameWidth := inner - indicatorWidth - 2 - len(countRaw) - 1
 	if nameWidth < 1 {
 		nameWidth = 1
@@ -135,7 +138,7 @@ func (m Model) sidebarRow(name string, health model.Health, count int, selected,
 	nameRendered := lipgloss.NewStyle().Foreground(nameColor).Background(bg).Bold(selected).Render(name)
 	label := fmt.Sprintf("%s %s %s", indicator, dot, nameRendered)
 
-	countStr := lipgloss.NewStyle().Foreground(colDim).Background(bg).Render(countRaw)
+	countStr := lipgloss.NewStyle().Foreground(countColor).Background(bg).Render(countRaw)
 
 	pad := inner - lipgloss.Width(label) - lipgloss.Width(countStr)
 	if pad < 1 {

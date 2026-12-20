@@ -61,15 +61,25 @@ func signsInWithSSO(profile string) bool {
 	if err != nil {
 		return false
 	}
+	section := profileSection(f, profile)
+	return section != nil && isSSO(section) && !section.HasKey("role_arn")
+}
+
+// profileSection is the config file section of a profile, or nil.
+func profileSection(f *ini.File, profile string) *ini.Section {
 	name := "profile " + profile
 	if profile == "default" && !f.HasSection(name) {
 		name = profile
 	}
 	section, err := f.GetSection(name)
 	if err != nil {
-		return false
+		return nil
 	}
-	return section.HasKey("sso_account_id") && section.HasKey("sso_role_name") && !section.HasKey("role_arn")
+	return section
+}
+
+func isSSO(section *ini.Section) bool {
+	return section.HasKey("sso_account_id") && section.HasKey("sso_role_name")
 }
 
 // configFilePath returns the shared config file to read, honoring

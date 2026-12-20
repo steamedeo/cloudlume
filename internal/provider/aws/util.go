@@ -14,6 +14,7 @@ import (
 	"github.com/aws/smithy-go"
 
 	"github.com/steamedeo/cloudlume/internal/model"
+	"github.com/steamedeo/cloudlume/internal/provider"
 )
 
 // scope is everything a fetcher needs to know about where it is reading:
@@ -177,6 +178,9 @@ func enabledRegions(ctx context.Context, cfg awssdk.Config) map[string]bool {
 // errSummary shortens an SDK error to its API error code and message:
 // the full error wraps operation and request ids that drown the cause.
 func errSummary(err error) string {
+	if loginExpired(err) {
+		return provider.ErrLoginExpired.Error()
+	}
 	var apiErr smithy.APIError
 	if errors.As(err, &apiErr) {
 		msg := apiErr.ErrorMessage()

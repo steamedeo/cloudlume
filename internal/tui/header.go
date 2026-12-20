@@ -12,8 +12,12 @@ import (
 func (m Model) renderHeader() string {
 	wordmark := gradientText("cloudlume", hexSky, hexViolet, true)
 
-	ok, warn, down := 0, 0, 0
-	for _, st := range m.statuses {
+	ok, warn, down, login := 0, 0, 0, 0
+	for name, st := range m.statuses {
+		if m.needsLogin[name] {
+			login++
+			continue
+		}
 		switch st.Health {
 		case model.HealthOK:
 			ok++
@@ -38,6 +42,9 @@ func (m Model) renderHeader() string {
 	if down > 0 {
 		pills = append(pills, pill(fmt.Sprintf("%d ERROR", down), colRed, true))
 	}
+	if login > 0 {
+		pills = append(pills, pill(fmt.Sprintf("%d LOGIN EXPIRED", login), colAmber, true))
+	}
 	if n := m.changeCount(); n > 0 {
 		pills = append(pills, pill(fmt.Sprintf("Δ %d", n), colViolet, true))
 	}
@@ -46,17 +53,10 @@ func (m Model) renderHeader() string {
 	}
 	status := strings.Join(pills, " ")
 
-	// When the last fetch landed. Refresh is manual, so this is how stale
-	// the data is, and it shows a refresh that changed nothing still
-	// completed. There is no wall clock: the view only redraws on input
-	// or fetch events, so a clock would sit frozen.
+	// There is no wall clock: the view only redraws on input or fetch
+	// events, so a clock would sit frozen.
 	var synced string
-	if t := m.lastSynced(); !t.IsZero() {
-		label := "synced " + t.Format("15:04:05")
-		if len(m.cached) > 0 {
-			// Still showing the snapshot saved by an earlier run.
-			label = "cached " + t.Local().Format("Jan 2 15:04")
-		}
+	if label := m.syncedLabel(); label != "" {
 		synced = lipgloss.NewStyle().Foreground(colText).Background(colBgPage).Render(label)
 	}
 
@@ -95,6 +95,9 @@ func (m Model) renderHeader() string {
 
 func (m Model) renderFooter() string {
 	legend := "↑/↓ select   ←/→ panel   enter details   / filter   f search   w problems   p entry points   c changes   tab/0-9 category   r refresh   q quit"
+	if len(m.expiredLogins()) > 0 {
+		legend = "s sign in   " + legend
+	}
 	switch {
 	case m.overlay == overlaySearch:
 		legend = "type to search   ↑/↓ select   enter open   esc close"

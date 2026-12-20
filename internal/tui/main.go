@@ -98,14 +98,26 @@ func (m Model) renderTabsRow(count, width int) string {
 	return tabs + strings.Repeat(" ", gap) + right
 }
 
-// renderIssuesLine is a one-line warning about services the selected
-// account(s) could not read, or "" when there are none.
+// renderIssuesLine is a one-line warning about logins that expired and
+// services the selected account(s) could not read, or "" when there are none.
 func (m Model) renderIssuesLine(width int) string {
-	n := m.issueCount(m.selectedAccountName())
-	if n == 0 {
+	var parts []string
+	if login := m.loginWarning(); login != "" {
+		parts = append(parts, login)
+	}
+	n := 0
+	for _, a := range m.accountsInView() {
+		if !m.needsLogin[a.Name] {
+			n += m.issueCount(a.Name)
+		}
+	}
+	if n > 0 {
+		parts = append(parts, fmt.Sprintf("%d %s could not be read — press e for details", n, plural(n, "service", "services")))
+	}
+	if len(parts) == 0 {
 		return ""
 	}
-	text := fmt.Sprintf("⚠ %d %s could not be read — press e for details", n, plural(n, "service", "services"))
+	text := "⚠ " + strings.Join(parts, " · ")
 	return lipgloss.NewStyle().Foreground(colAmber).Render(truncate(text, width))
 }
 

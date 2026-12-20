@@ -17,7 +17,7 @@ import (
 	"github.com/steamedeo/cloudlume/internal/usage"
 )
 
-const appVersion = "v0.10.0"
+const appVersion = "v0.11.0"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —
@@ -81,6 +81,9 @@ type Model struct {
 	byAccount  map[string][]model.Resource     // key: account.Name
 	issues     map[string][]string             // key: account.Name; services that failed in the last fetch
 	notes      map[string][]string             // key: account.Name; parts of the scope skipped on purpose
+
+	needsLogin map[string]bool // key: account.Name; its last fetch found the login expired
+	loginErr   string          // why the last login attempt failed
 
 	snapshots SnapshotStore             // nil: scans are not persisted
 	cached    map[string]bool           // accounts whose data is still the startup snapshot
@@ -185,6 +188,7 @@ func New(opts Options) Model {
 		byAccount:    map[string][]model.Resource{},
 		issues:       map[string][]string{},
 		notes:        map[string][]string{},
+		needsLogin:   map[string]bool{},
 		inFlight:     map[string]int{},
 		snapshots:    opts.Snapshots,
 		cached:       map[string]bool{},
@@ -322,16 +326,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			st = &model.AccountStatus{Account: msg.account}
 			m.statuses[msg.account.Name] = st
 		}
-		st.LastRefresh = msg.fetchedAt
 		name := msg.account.Name
+		delete(m.needsLogin, name)
 		var pe *model.PartialError
 		switch {
 		case msg.err != nil && !errors.As(msg.err, &pe):
+			// The data shown, if any, is still that of an earlier scan.
+			if st.LastRefresh.IsZero() {
+				st.LastRefresh = msg.fetchedAt
+			}
+			m.needsLogin[name] = errors.Is(msg.err, provider.ErrLoginExpired) &&
+				provider.LoginerFor(m.providers, msg.account) != nil
 			st.Health = model.HealthDown
 			st.Error = msg.err.Error()
 			m.issues[name] = []string{msg.err.Error()}
 			delete(m.notes, name)
 		default:
+			st.LastRefresh = msg.fetchedAt
 			st.Health = model.HealthOK
 			st.Error = ""
 			delete(m.issues, name)
@@ -386,6 +397,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case logSearchMsg:
 		cmd := m.applyLogSearch(msg)
+		return m, cmd
+
+	case loginMsg:
+		cmd := m.applyLogin(msg)
 		return m, cmd
 
 	case linksChangedMsg:
@@ -458,6 +473,7 @@ func (m *Model) showAccounts() []model.Account {
 			delete(m.byAccount, a.Name)
 			delete(m.issues, a.Name)
 			delete(m.notes, a.Name)
+			delete(m.needsLogin, a.Name)
 			delete(m.cached, a.Name)
 			delete(m.diffs, a.Name)
 			delete(m.diagnoses, a.Name)
@@ -645,7 +661,10 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "r":
 		// scan mutates m, so it must run before m is returned.
-		cmd := m.scan(m.accounts)
+		cmd := m.scan(m.accountsInView())
+		return m, cmd
+	case "s":
+		cmd := m.startLogin()
 		return m, cmd
 	}
 	return m, nil

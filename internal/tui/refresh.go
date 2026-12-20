@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -47,6 +48,20 @@ func (m *Model) scan(accounts []model.Account) tea.Cmd {
 		m.markNotScanned()
 	}
 	return cmd
+}
+
+// accountsInView is the selected account, or all of them.
+func (m Model) accountsInView() []model.Account {
+	selected := m.selectedAccountName()
+	if selected == "" {
+		return m.accounts
+	}
+	for i, a := range m.accounts {
+		if a.Name == selected {
+			return m.accounts[i : i+1]
+		}
+	}
+	return nil
 }
 
 // autoScan scans accounts because something changed, not because the user
@@ -108,15 +123,35 @@ func (m Model) advanceSpinner() (Model, tea.Cmd) {
 	return m, spinnerTick()
 }
 
-// lastSynced is the most recent time any account's fetch completed.
-func (m Model) lastSynced() time.Time {
-	var latest time.Time
-	for _, st := range m.statuses {
-		if st.LastRefresh.After(latest) {
-			latest = st.LastRefresh
+// syncedLabel says how fresh the data in view is: when it was last scanned,
+// and whether some of it is still from an earlier run. Refresh is manual,
+// so this also shows that a refresh that changed nothing completed.
+func (m Model) syncedLabel() string {
+	accounts := m.accountsInView()
+	var live, saved time.Time // latest scan of this run, oldest of earlier ones
+	cached := 0
+	for _, a := range accounts {
+		st := m.statuses[a.Name]
+		switch {
+		case st == nil || st.LastRefresh.IsZero():
+		case m.cached[a.Name]:
+			cached++
+			if saved.IsZero() || st.LastRefresh.Before(saved) {
+				saved = st.LastRefresh
+			}
+		case st.LastRefresh.After(live):
+			live = st.LastRefresh
 		}
 	}
-	return latest
+	switch {
+	case live.IsZero() && saved.IsZero():
+		return ""
+	case live.IsZero():
+		return "cached " + saved.Local().Format("Jan 2 15:04")
+	case cached > 0:
+		return fmt.Sprintf("synced %s · %d of %d cached", live.Format("15:04:05"), cached, len(accounts))
+	}
+	return "synced " + live.Format("15:04:05")
 }
 
 // neverScanned reports whether nothing is known about the selected account

@@ -201,8 +201,18 @@ go build -o cloudlume ./cmd/cloudlume
 | `Space` (settings) | Toggle the account, region or startup scan under the cursor, or change the look back |
 | `Enter` (settings) | Save; rescans what the change affects |
 | `Esc` (settings) | Discard unsaved changes |
-| `r` | Refresh: rescan every account (resources are scanned once at startup, unless turned off in Settings, then only on demand) |
+| `r` | Refresh: rescan the selected account, or every account from **All Accounts** and Settings (resources are scanned once at startup, unless turned off in Settings, then only on demand) |
+| `s` | Sign in again when the selected account's SSO login expired |
 | `q`/`Ctrl+C` | Quit |
+
+### SSO logins
+
+Profiles set up with `aws configure sso` work like any other. When their
+login expires, the account shows `login` in the sidebar. Press `s` to sign in
+again: cloudlume runs `aws sso login`, which opens the browser, and then
+rescans every account that uses the same login. This needs the AWS CLI, which
+also stores the login; cloudlume never does. If a profile has both an SSO
+login and an access key in `~/.aws/credentials`, the login is used.
 
 ### Settings
 
