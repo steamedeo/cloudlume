@@ -165,6 +165,9 @@ go install github.com/steamedeo/cloudlume/cmd/cloudlume@latest
 cloudlume
 ```
 
+`cloudlume version` prints the installed version and `cloudlume help` the
+usage; the dashboard itself takes no arguments.
+
 Or build from a local clone:
 
 ```bash

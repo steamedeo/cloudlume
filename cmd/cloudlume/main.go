@@ -5,7 +5,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -17,11 +19,42 @@ import (
 	"github.com/steamedeo/cloudlume/internal/usage"
 )
 
+const helpText = `cloudlume shows the cloud resources of every local AWS profile in one
+terminal dashboard. It only reads, using the credentials already on this
+computer.
+
+Usage:
+  cloudlume            start the dashboard
+  cloudlume version    print the version
+  cloudlume help       print this help
+
+Inside the dashboard, the footer lists the keys. Settings are at the bottom
+of the sidebar.
+`
+
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(command(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "cloudlume: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// command handles the arguments cloudlume is started with, and returns
+// the exit code. The dashboard itself takes none.
+func command(args []string, stdout, stderr io.Writer) int {
+	switch args[0] {
+	case "version", "--version", "-v":
+		_, _ = fmt.Fprintln(stdout, "cloudlume "+tui.Version)
+		return 0
+	case "help", "--help", "-h":
+		_, _ = fmt.Fprint(stdout, helpText)
+		return 0
+	}
+	_, _ = fmt.Fprintf(stderr, "cloudlume: unknown command %q\n\n%s", strings.Join(args, " "), helpText)
+	return 2
 }
 
 func run() error {

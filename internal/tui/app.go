@@ -17,7 +17,8 @@ import (
 	"github.com/steamedeo/cloudlume/internal/usage"
 )
 
-const appVersion = "v0.11.0"
+// Version is the release shown in the footer and by `cloudlume version`.
+const Version = "v0.11.1"
 
 // sidebarAll is the pseudo-account name for the aggregated "all accounts"
 // view, which is always the first sidebar row and the default selection —

@@ -137,7 +137,7 @@ func (m Model) renderFooter() string {
 	// space runs out the version goes first, then the end of the legend,
 	// and the API counter only on very narrow terminals.
 	right := m.usageCounter()
-	if withVersion := right + footerDimStyle.Render("   cloudlume "+appVersion); lipgloss.Width(legend)+2+lipgloss.Width(withVersion) <= m.width {
+	if withVersion := right + footerDimStyle.Render("   cloudlume "+Version); lipgloss.Width(legend)+2+lipgloss.Width(withVersion) <= m.width {
 		right = withVersion
 	}
 	rightW := lipgloss.Width(right)
